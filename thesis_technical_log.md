@@ -1576,3 +1576,42 @@ A frissített `RIOT_API_KEY` segítségével a [`Scraping and Preparations.ipynb
 * `CV + Epikus Szörnyek (Dragon/Baron/Grubs/Herald)`: `Acc = 83.01%` | **`AUC = 0.8952`** | `Brier = 0.1169` | `LogLoss = 0.3486`
 * `Riot API Only (60s Frame + Események)`: `Acc = 83.04%` | `AUC = 0.8831` | `Brier = 0.1222` | `LogLoss = 0.3651`
 * **Optimális Fúzió (1s CV Gold/Kills/HP/Alive + API Objektívák/XP/Tornyok):** **`Acc = 86.03%`** | **`AUC = 0.9301`** | **`Brier = 0.0922`** | **`LogLoss = 0.2742`** (`api_dragons_diff` standardizált log-odds súlya `+2.193`, megelőzve az aranykülönbséget `+1.259`).
+
+
+### 11.6. Notebookok Angol Nyelvű Egységesítése és Tiszta CSV-alapú Riot API Pipeline
+1. **JSON-gyorsítótár kivezetése:** A [`Scraping and Preparations.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/Scraping%20and%20Preparations.ipynb) Classic validációs blokkjából eltávolítottuk a köztes `.json` fájlmentést (`Data/Classic_API/raw_json/`), így a lekérdezés kizárólag a notebook eredeti pipeline függvényeit (`get_match_data_from_id`, `get_match_timeline`, `process_match_to_df`, `process_timeline_to_frames_full`, `process_timeline_events_full`) hívja meg, és közvetlenül CSV táblákba ment (`classic_api_matches.csv`, `classic_api_frames.csv`, `classic_api_events.csv`).
+2. **Teljes angol nyelvű egységesítés:** Mind a hat kutatási notebookban ([`EDA.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/EDA.ipynb), [`EDA_LCK_Summer_2026.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/EDA_LCK_Summer_2026.ipynb), [`Image Recognition.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/Image%20Recognition.ipynb), [`Scraping and Preparations.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/Scraping%20and%20Preparations.ipynb), [`Win probability.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/Win%20probability.ipynb), [`Win_Probability_LCK_Summer_2026.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/Win_Probability_LCK_Summer_2026.ipynb)) minden kódkommentet, markdown leírást, ábrafeliratot és kimenetet egységes angol nyelvre hoztunk.
+
+---
+
+## 12. Interaktív Streamlit Webalkalmazás és Élő Multimodális Demó Rendszer (`app.py`)
+
+A kutatási eredmények, a betanított gépi tanulási modellek (`Models/lck2026_*`, `Models/hybrid2026_*`), a Riot Match-v5 API integráció és a YOLOv8 + OCR videófeldolgozó pipeline interaktív bemutatására moduláris **Streamlit** webalkalmazást készítettünk ([`app.py`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/app.py), sötét téma konfiguráció: [`.streamlit/config.toml`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/.streamlit/config.toml)).
+
+```mermaid
+flowchart TD
+    UI["app.py (Streamlit 4-Tab UI + Sidebar Controls)"]
+    UI --> WPE["app_modules/win_prob_engine.py (LogReg, XGBoost, LoLWinPredictorLSTM + CV Cleaner)"]
+    UI --> RP["app_modules/riot_pipeline.py (Match-v5 Pipeline Reuse + 1Hz Interpolation + CV-API Fusion)"]
+    UI --> CVP["app_modules/cv_pipeline.py (CompleteBroadcastPipeline + Live YOLOv8 & Full-Screen HUD Overlay)"]
+    UI --> GIF["app_modules/gif_visualizer.py (Tactical Radar Continuity + Animated Replay & YOLO GIF Export)"]
+```
+
+### 12.1. Moduláris Felépítés és Teljesítmény-optimalizáció (`app_modules/`)
+* **[`win_prob_engine.py`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/app_modules/win_prob_engine.py):** Betölti mindkét modellcsomagot (`hybrid2026` és `lck2026`: `StandardScaler`, `LogisticRegression`, `XGBClassifier` bajnok one-hot illesztéssel, valamint a szekvenciális `20 x 12`-es `LoLWinPredictorLSTM`), és tartalmazza a nyers CV-telemetriát 37 numerikus + 10 bajnokjellemzőre tisztító `clean_raw_cv_dataframe` pipeline-t. A `TensorFlow`/`Keras` és az `Ultralytics` lusta (`lazy`) betöltésével az alkalmazás indulási importideje **`32.1s -> 5.5s`**-ra csökkent.
+* **[`riot_pipeline.py`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/app_modules/riot_pipeline.py):** Közvetlenül a [`Scraping and Preparations.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/Scraping%20and%20Preparations.ipynb) függvényeit fordítja be és futtatja JSON-mentés nélkül (`infer_region_from_match_id` automatikus régió-felismeréssel: `europe`, `asia`, `americas`, `sea`). A perces Riot Timeline adatokat 1 másodperces időrácsra interpolálja (`riot_dfs_to_ml_1hz`), a bajnokazonosítókat feloldja (`173` bajnok), valamint biztosítja a videós CV és a Riot API fúzióját (`fuse_cv_with_riot_api`).
+* **[`cv_pipeline.py`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/app_modules/cv_pipeline.py):** A [`Image Recognition.ipynb`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/Image%20Recognition.ipynb) `CompleteBroadcastPipeline` osztályát csomagolja be generátor-alapú, képkockánkénti élő feldolgozással (`stream_video_yolo_analysis`, egyszeri YOLO futtatás melletti nyers doboz-kinyeréssel). A teljes képernyős vizualizáció (`_annotate_live_frames`) egyszerre rajzolja ki:
+  * a **felső HUD** mezőket (meccsóra, arany, gyilkosságok, tornyok),
+  * a **bal és jobb oldali 10 játékossávot** (`Lv`, `HP%`),
+  * az **alsó Scoreboard** ablakot (`VISIBLE / HIDDEN` + felismert tárgyak száma),
+  * a **képernyőbeli HP-csík** és **zoomolt minimap** YOLO detekciókat (`minimap_blue/red`, `screen_hp_blue/red`, kamera-viewport és magyar algoritmusos szerep Re-ID).
+* **[`gif_visualizer.py`](file:///e:/BME/League-of-Legends-Esport-Analitika-2026/app_modules/gif_visualizer.py):** Készít letölthető animált `.gif` összefoglalókat mind előre feldolgozott/scrape-elt meccsekhez (`895 x 380`), mind élő YOLO videóelemzéshez (`1060 x 480` kompozit: annotált videó + YOLO minimap + Summoner's Rift radar + élő Win Probability görbe).
+
+### 12.2. Főbb Módszertani és Vizualizációs Megoldások a Webalkalmazásban
+1. **Minimap Folytonosság Élő, de Takart Játékosoknál (`enrich_player_coords_for_display`):** A diagnosztika kimutatta, hogy az élő (`HP% > 5%`) játékos-másodpercek **`17.1%`-ában (LCK)**, illetve **`20.8%`-ában (Classic)** nincs nyers `(x, y)` minimap-koordináta (ikon-átfedés, csapatharc, ping/ward kitakarás vagy Fog of War miatt). Hogy az élő játékosok ne tűnjenek el a térképről, állapotfüggő megjelenítést vezettünk be:
+   * **Teli kör (`Live`):** az adott másodpercben detektált valós pozíció,
+   * **Üres gyűrű (`~` / `Last Seen`):** élő (`HP% > 5%`), de minimapen takart játékos az utolsó ismert pozícióján,
+   * **Kereszt (`*` / `Dead`):** halott játékos (`HP% <= 5%`),
+   * **Rombusz (`B-CEN` / `R-CEN`):** a két csapat 5-5 játékosának térbeli súlypontja (`centroidX`, `centroidY`).
+2. **Rövid és Hosszú Videók CV vs. Riot API Pontossági Auditja (`Pearson_r` és `MAE`):** Mivel a Riot Timeline csak 60 másodpercenként ment állapotot, rövid (`< 3` perces mérési pontot tartalmazó) videórészleteknél a `fuse_cv_with_riot_api` automatikusan másodperces lineáris referencia-interpolációra (`1s Interp`) vált a `60s Ticks` helyett, a klip alatt változatlan mutatóknál ($\sigma = 0$, pl. `0` gyilkosság) pedig a félrevezető `NaN`/`None` helyett explicit `Const (no change)` jelzést ad.
+3. **Meccsszintű Hiba- és Fordítás-elemzés (`Final-30s Verdict` vs. `Full-Match LSTM Acc`):** A felület különválasztja a meccs utolsó 30 másodpercének végső döntését (`OK / ERR` modellenként) a teljes meccsidőre számolt pontosságtól (amely fordításos meccseken — pl. `LCK2026_01_GEN_vs_HLE_G4`: `41.4%` teljes meccses `LSTM` pontosság, de `97.2%` végső `End LSTM` — a hátrányból való fordítást jelzi), és közvetlen szűrőt kínál a félretippelt/fordításos mérkőzések vizsgálatára.

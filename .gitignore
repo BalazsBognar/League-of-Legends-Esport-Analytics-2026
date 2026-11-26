@@ -223,6 +223,7 @@ Classic_clips/
 # --- Local Tool Caches ---
 .keras/
 .matplotlib/
+.yolo_config/
 
 # --- Large Datasets & Frame Extractions ---
 Data/
@@ -231,6 +232,7 @@ YOLO_Dataset/
 # --- Massive CSV Files (> 100MB) ---
 master_ml_dataset.csv
 master_champs.csv
+champpppp.csv
 event_driven_eda_sample*.csv
 eda_sample.csv
 

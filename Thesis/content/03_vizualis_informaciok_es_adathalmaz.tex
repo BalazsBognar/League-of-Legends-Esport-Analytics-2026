@@ -1,0 +1,164 @@
+%----------------------------------------------------------------------------
+\chapter{Mérkőzésközvetítések vizuális elemzése és a videóképi adathalmaz előkészítése}
+\label{chap:adathalmaz}
+%----------------------------------------------------------------------------
+
+\section{Közvetítési és nézői felületek (HUD) vizuális információtartalma}
+\label{sec:hud_elemzes}
+
+A videóalapú adatgyűjtés megtervezéséhez először pontosan fel kell mérni, milyen adatokat és milyen elrendezésben mutat meg a játék képernyője. A kidolgozott rendszer két eltérő felületet dolgoz fel $1920 \times 1080$ képpontos (\emph{Full HD}) felbontáson: a koreai profi bajnokság televíziós adásképét (\emph{LCK Broadcast HUD},~\ref{fig:hud_comparison}.a~ábra), valamint a játékkliens beépített nézői nézetét (\emph{Classic Spectator HUD},~\ref{fig:hud_comparison}.b~ábra).
+
+\subsection{A képernyő öt funkcionális információs zónája}
+\label{subsec:ot_zona}
+
+Bár a két felület dizájnja eltér, a képernyő mindkét esetben öt jól elkülöníthető zónára osztható.
+
+A képernyő tetején középen helyezkedik el a felső eredményjelző sáv (\emph{Top Scoreboard}). Itt olvasható ki másodperces pontossággal az aktuális játékóra (\texttt{MM:SS}), a két csapat gyilkosságszáma, az addig megkeresett csapatarany ezres (\texttt{K}) kijelzéssel, valamint a ledöntött tornyok száma. Ezek a mutatók adják a makroszintű gazdasági pillanatképet, ugyanakkor a betűméret kicsi, az arany pedig csak tizedes pontossággal (például \texttt{28.0K}) látszik.
+
+A bal és a jobb szélen fut végig a két csapat öt-öt játékoskártyája (\emph{Sidebars}), felülről lefelé mindig rögzített szerepkör-sorrendben (\emph{Top}, \emph{Jungle}, \emph{Mid}, \emph{ADC}, \emph{Support}). Minden kártyán látható a választott bajnok arcképe, a bal alsó sarkában a tapasztalati szint ($1\text{--}20$), mellette a két idézői képesség (\texttt{D} és \texttt{F}) ikonja, a portré alatt pedig az életerő (\emph{HP}) és az erőforrás (mana, energia vagy düh) színes sávja. A kártyák nagy előnye, hogy akkor is folyamatosan mutatják mind a tíz játékos állapotát, amikor a főkamera máshol jár.
+
+A képernyő alsó részén középen jelenik meg a részletes tárgytábla (\emph{Lower Scoreboard}), amely soronként összegzi a játékosok egyéni statisztikáit: a gyilkosság/halál/assziszt (\texttt{K/D/A}) mutatót, a leölt minionok számát (\texttt{CS}), az őrszemet (\emph{trinket}), valamint a megvásárolt tárgyak ikonjait. A 2026-os szezon fontos újdonsága, hogy a hat alap tárgyhely és az őrszem között megjelent egy hetedik rekesz (\emph{Quest slot}) is: ide kerül át a lövészek (\emph{ADC}) lábbelije, illetve a támogatók (\emph{Support}) küldetéstárgya vagy ellenőrző őrszeme (\emph{Control Ward}). Ha a feldolgozó csak a régi hat oszlopot figyelné, e két szerepkörnél több ezer aranynyi tárgyérték maradna ki.
+
+\begin{figure}[p]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/hud_comparison.png}
+    \caption{A feldolgozott kétféle nézői felület összehasonlítása $1920 \times 1080$-as felbontáson: az LCK televíziós közvetítési grafika~(a) és a játékkliens natív nézői módja~(b).}
+    \label{fig:hud_comparison}
+\end{figure}
+
+A jobb alsó sarokban rögzített helyen ($x \in [1520, 1920]$, $y \in [680, 1080]$) található a felülnézeti kistérkép (\emph{Minimap}), amelynek ténylegesen játszható négyzetterülete $279 \times 279$ képpontot foglal el. Ezen mozognak a hősök $22\text{--}26$ képpont átmérőjű, kör alakú portréikonjai, kék illetve vörös szegéllyel. Szintén a kistérképen látható egy vékony, fehér téglalap (\emph{Camera Viewport}), amely megmutatja, hogy a főkamera éppen a pálya melyik szeletét mutatja.
+
+Az ötödik zóna maga a hátteret kitöltő, rögzített szögű izometrikus játéktér (\emph{Main Viewport}). Itt zajlanak a tényleges összecsapások, és a látható bajnokok feje felett lebegő sávok (\emph{overhead health bars}) jelzik a csapathovatartozást és az életerőt. Ennek a nézetnek akkor van kulcsszerepe, amikor egy sárkány- vagy Baron-harcban a tíz játékos egyetlen szűk helyre tömörül: ilyenkor a kistérképen az apró ikonok egymásra csúsznak és kitakarják egymást, a főképernyőn viszont a hősök jóval nagyobb távolságra vannak egymástól, így a kamera-téglalap segítségével visszaszámolható a pozíciójuk.
+
+\subsection{Szerkezeti eltérések az LCK-közvetítés és a klasszikus nézői felület között}
+\label{subsec:hud_elteresek}
+
+Bár a két felület ugyanazokat a játékadatokat jeleníti meg, a képpontszintű geometriájuk több ponton is eltér egymástól, így egy profi közvetítésre belőtt sablonrács nem használható változtatás nélkül kliensbeli visszajátszásokon. A legfontosabb különbségeket a~\ref{tab:hud_kulonbsegek}.~táblázat foglalja össze.
+
+\begin{table}[H]
+    \centering
+    \caption{Az LCK televíziós közvetítési felület és a klasszikus nézői mód főbb geometriai eltérései ($1920 \times 1080$ felbontáson).}
+    \label{tab:hud_kulonbsegek}
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Felületi elem} & \textbf{LCK Broadcast HUD} & \textbf{Classic Spectator HUD} \\
+        \midrule
+        Felső sáv felépítése & Széles sáv, középen LCK-szárny logó & Keskeny sötét keret, színes számjegyek \\
+        Felső sáv eltolódása & Csapatnév hosszától függően csúszik & Rögzített vízszintes pozíciók \\
+        Oldalsó kártyalépésköz & $\Delta y = 107\text{ px}$, $27 \times 27\text{ px}$ varázslatok & $\Delta y = 103\text{ px}$, $18 \times 18\text{ px}$ varázslatok \\
+        Életerősávok iránya & Mindkét oldalon balról jobbra ($115\text{ px}$) & Kéken balról jobbra, piroson jobbról balra ($48\text{ px}$) \\
+        Alsó tárgyikonok mérete & $22 \times 22\text{ px}$ ($29\text{ px}$ oszloptávolság) & $24 \times 24\text{ px}$ ($25{,}6\text{ px}$ oszloptávolság) \\
+        Tárgysorok rendezése & Középről kifelé rendezett (kéken jobbról balra, piroson balról jobbra) & Mindkét oldalon balról jobbra (játékos által szabadon átrendezhető) \\
+        Alsó tábla láthatósága & Szponzori betétek és grafikonok váltják & Végig nyitva tartható, reklámmentes \\
+        Lassított visszajátszás & Gyakori adásbeli \texttt{REPLAY} bevágások & Nincs rendezői visszajátszás-bevágás \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Az első komoly különbség az irányok és a szimmetria eltérő kezelése az egyes elemeknél. Az LCK televíziós grafikáján az alsó tárgytábla mindkét csapat tárgyait középről, a \texttt{K/D/A} oszloptól kifelé rendezi: a kék csapat tárgyai így jobbról balra, a piros csapatéi pedig balról jobbra sorakoznak az őrszemek felé, miközben a két oldalsó sávban az életerő- és manacsíkok egységesen balról jobbra telítődnek. A klasszikus kliensbeli nézői felület pont fordítva viselkedik: bár a két őrszem itt is a tábla két külső szélére kerül, mindkét csapat hat tárgyrekesze balról jobbra követi a gyorsbillentyűk sorrendjét (és a játékosok meccs közben tetszőleges üres rekeszbe áthúzhatják a tárgyaikat), ugyanakkor a jobb oldali sávban a piros csapat életerő- és erőforráscsíkjai már tükrözve, jobbról balra fogynak. Emiatt a tárgyfelismerő nem feltételezhet folytonos feltöltési irányt: mind a hat alaprekeszt és a küldetésrekeszt külön-külön kell megvizsgálnia, az üres helyeket pedig szórásalapú küszöböléssel kell kiszűrnie, miközben a $24 \times 24$ képpontos klasszikus ikonokat a sablonok $22 \times 22$-es méretére skálázza.
+
+A második eltérés a felső eredményjelző sávban jelentkezik. Az LCK közvetítéseken a csapatok rövidítése (például a hárombetűs \texttt{HLE} vagy a hosszabb \texttt{BNK FEARX}) dinamikusan arrébb tolja a felső sáv elemeit néhány tíz képponttal, ezért a számok kivágását nem lehet rögzített képernyő-koordinátákhoz kötni, hanem a középső LCK-emblémához kell igazítani. A klasszikus nézői sáv helye ezzel szemben fix, viszont a sötét háttéren megjelenő ciánkék és korallpiros számjegyek szürkeárnyalatos képen beleolvadnak a környezetükbe, így ott színcsatorna-alapú kiemelésre van szükség. Végül a kliensbeli portréknál arra is figyelni kell, hogy néhány bajnok arcképe vízszintesen tükrözve szerepel az alap töltőképernyős grafikához képest.
+
+\subsection{Közvetítési zavaró tényezők: reklámsávok, visszajátszások és kitakarások}
+\label{subsec:hud_zajok}
+
+Egy valós televíziós e-sport-közvetítés feldolgozását számos olyan vizuális zavar nehezíti, amely a tiszta szervernaplókban egyáltalán nem létezik.
+
+Az LCK adásaiban az alsó tárgytábla nem látható folyamatosan: a rendező rendszeresen lecseréli szponzori hirdetésekre, aranykülönbség-grafikonokra vagy játékosbemutató kártyákra, miközben a képernyő két szélén még a játékosok webkamerás képe is megjelenik (lásd a~\ref{fig:hud_comparison}.a~ábra alsó sávját). Mivel ezek a betétek ugyanolyan sötét tónusúak, mint maga a tárgytábla, egy egyszerű fényerő-ellenőrzés nem szűri ki őket; ha a rendszer ilyenkor is lefuttatná a tárgyfelismerést, a reklámfeliratok részleteit hamis tárgyikonokként értelmezné.
+
+Legalább ilyen veszélyesek az adás közbeni lassított visszajátszások (\emph{Broadcast Replays}). Egy-egy nagyobb gyilkosság vagy csapatharc után a közvetítés gyakran visszaugrik az előző fél perc eseményeire, amit vizuálisan csupán egy bal felső sarokban felvillanó \texttt{REPLAY} felirat jelez, miközben az oldalsó és a kistérképi elemek egy korábbi állapotot mutatnak. Ha ezeket a képkockákat élő másodpercekként mentenénk el, a játékosok pályája hirtelen visszaugrana a múltba, és duplán számolnánk el a csapatharcokat.
+
+Végül folyamatos nehézséget okoznak a játékmenetből fakadó részleges kitakarások és állapotjelzők. Amikor egy hős meghal, a portréját és a szintjelzőjét vörös-szürke visszaszámláló fedi el; amikor egy idézői képesség vagy őrszem töltési időre (\emph{cooldown}) kerül, az ikon elsötétül, és egy fehér óramutató-vonal fut körbe rajta; a dzsungelesek \emph{Smite} varázslata pedig a mérkőzés közepén színt vált. A szintjelző számjegyeket fényes arany díszkeret veszi körül, amely alacsony kontrasztnál könnyen összeolvad a karakterek szárával, a videótömörítés pedig éppen a számok átfordulásának pillanatában mossa el az éleket. Ezeknek a jelenségeknek a kezelése határozta meg mind az annotációs adathalmaz összeállítását, mind a 4.~fejezetben bemutatott szűrőalgoritmusok felépítését.
+
+\section{Videóképi adathalmaz gyűjtése és CVAT-alapú annotálása}
+\label{sec:cvat_annotacio}
+
+A képernyőn rögzített helyen megjelenő felületi elemek sablonillesztéssel és karakterfelismeréssel megbízhatóan kiolvashatók, a kistérképen mozgó hősikonok és a főképernyőn harcoló karakterek életerőcsíkjainak lokalizálásához viszont saját tanítású objektumdetektorra volt szükség. Ehhez saját képadathalmazt állítottam össze és címkéztem fel a nyílt forráskódú \emph{CVAT} (\emph{Computer Vision Annotation Tool})~\cite{cvat2023} keretrendszerben.
+
+\subsection{Mintavételezés, klipszintű felosztás és címkézési folyamat}
+\label{subsec:cvat_folyamat}
+
+Egy másodpercenként $60$ képkockás (\texttt{60 FPS}) közvetítésből már egyetlen félperces jelenet is $1800$ képet ad. Két egymást követő képkocka között a hősök alig mozdulnak el egy képpontnyit, így minden képkocka kézi körberajzolása nemcsak aránytalanul sok munkával járna, hanem szinte azonos mintákkal töltené fel a tanítóhalmazt. Ehelyett a kivágott mérkőzésklipeket $1\text{--}2\text{ FPS}$ sűrűségre ritkítottam (\texttt{Frame step = 30} vagy \texttt{60}), amivel egy harminc másodperces jelenet $30\text{--}60$ jól elkülönülő játékhelyzetre szűkült le, több mint $95\%$-kal csökkentve a felesleges ismétlődést.
+
+Videófolyamoknál különösen óvatosan kell kialakítani a tanító és a validációs halmaz határát. Ha a ritkított képkockákat véletlenszerűen kevernénk össze, akkor egy adott csapatharc $t$-edik másodperce a tanítóhalmazba, a $t+1$-edik másodperce pedig a validációs halmazba kerülne. Ilyenkor a hálózat lényegében ugyanazt a hátteret és felállást látja mindkét oldalon, ami csalókán magas (akár $99\%$ feletti) validációs pontosságot mutat, miközben egy új mérkőzésen gyengén teljesít. Ennek elkerülésére klipszintű szétválasztást alkalmaztam: két független, eltérő bajnokfelállású LCK-mérkőzésből (\emph{HLE--T1} és \emph{BFX--DK}) nyolc változatos jelenetet vágtam ki, amelyek közül hét klip ($570$ képkocka) kizárólag a tanítóhalmazba, egy teljes egészében félretett csapatharcos klip ($120$ képkocka) pedig kizárólag a validációs halmazba került. Ez a rögzített, $120$ képes validációs klip szolgált egységes mércéül a 4.~fejezetben bemutatott összes modellváltozat összehasonlításához.
+
+Az adathalmaz bővítésekor, a második mérkőzés klipjeinél már félfelügyelt (\emph{Human-in-the-Loop}) munkafolyamatot használtam: a korábban betanított detektorral előcímkéztem az új képkockákat, a CVAT belső, nullától induló sorszámozásához igazítottam a Darknet \texttt{YOLO~1.1} formátumú archívumot, majd kézzel javítottam ki a takarásban lévő kistérképi ikonokat és a toronyikonokra adott téves találatokat.
+
+\subsection{Annotált objektumosztályok és az adathalmaz felépítése}
+\label{subsec:yolo_osztalyok}
+
+A detektornak kizárólag a képernyőn szabadon mozgó objektumokat kellett megtanulnia, összesen négy osztályba sorolva: a kék és a piros csapat kistérképi bajnokikonjait (\texttt{minimap\_blue\_champ}, \texttt{minimap\_red\_champ}), valamint a főképernyőn látható hősök feletti kék és piros életerőcsíkokat (\texttt{hp\_bar\_blue}, \texttt{hp\_bar\_red}). A kistérképen mozgó fehér kamera-téglalapot szándékosan nem vettem fel külön YOLO-osztályként, mert állandó színe és szabályos téglalap alakja miatt színtelítettségi szűréssel és morfológiai zárással gyorsabban és pontosabban kinyerhető. Egy felcímkézett validációs képkockát és annak kinagyított kistérképét a~\ref{fig:yolo_dataset_sample}.~ábra mutatja be, a végleges \texttt{YOLO\_Dataset} megoszlását pedig a~\ref{tab:yolo_dataset}.~táblázat foglalja össze.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/yolo_dataset_sample.png}
+    \caption{Példa a felcímkézett adathalmaz egy $1920 \times 1080$-as képkockájára: a főképernyőn jelölt életerőcsíkok~(a), valamint a kistérképi bajnokikonok kinagyított határolókeretei~(b).}
+    \label{fig:yolo_dataset_sample}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{A felcímkézett képadathalmaz osztályonkénti keretszáma a tanító ($570$ kép) és a validációs ($120$ kép) halmazban.}
+    \label{tab:yolo_dataset}
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xrrr@{}}
+        \toprule
+        \textbf{Osztályazonosító} & \textbf{Célobjektum leírása} & \textbf{Tanító} & \textbf{Validációs} & \textbf{Összesen} \\
+        \midrule
+        \texttt{0: minimap\_blue\_champ} & Kék bajnokikon a kistérképen & $2\,749$ & $381$ & $3\,130$ \\
+        \texttt{1: minimap\_red\_champ} & Piros bajnokikon a kistérképen & $2\,555$ & $600$ & $3\,155$ \\
+        \texttt{2: hp\_bar\_blue} & Kék életerőcsík a főképernyőn & $971$ & $498$ & $1\,469$ \\
+        \texttt{3: hp\_bar\_red} & Piros életerőcsík a főképernyőn & $848$ & $484$ & $1\,332$ \\
+        \midrule
+        \textbf{Összesen} & $690$ annotált Full HD képkocka & $\mathbf{7\,123}$ & $\mathbf{1\,963}$ & $\mathbf{9\,086}$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Az összesen $690$ képkockán $9\,086$ darab kézzel ellenőrzött határolókeret szerepel. Jól látszik az adatokból a játék természetes aránya is: míg a kistérképen ideális esetben mind az öt-öt bajnok folyamatosan jelen van (kivéve, ha valaki éppen halott vagy csapatharcban takarásba kerül), addig a főkamera egyszerre többnyire csak két-négy harcoló játékost mutat a képernyőn.
+
+
+\section{Teljes mérkőzéskorpuszok összeállítása és statikus referencia-adatbázis}
+\label{sec:korpuszok}
+
+A győzelmi valószínűséget becslő modellek tanításához és a képfeldolgozó rendszer pontosságának méréséhez két teljes hosszúságú mérkőzéskorpuszt, valamint egy helyi statikus referencia-adatbázist állítottam össze.
+
+\subsection{Az LCK közvetítési és a klasszikus visszajátszási mérkőzéskorpusz}
+\label{subsec:merkozes_korpuszok}
+
+A fő adathalmazt a 2026-os nyári dél-koreai profi bajnokság (\emph{LCK Summer 2026}) nyilvános közvetítéseiből gyűjtöttem. A korpusz összesen $81$ teljes mérkőzést fed le $29$ darab több nyert játszmáig tartó (\emph{Bo3} és \emph{Bo5}) szériából, beleértve a \emph{Legend Group} $3\text{--}5$.~fordulóit és a teljes rájátszást (\emph{Playoffs}) hat élcsapat (\texttt{GEN}, \texttt{HLE}, \texttt{T1}, \texttt{KT}, \texttt{DK}, \texttt{BFX}) részvételével. Az $1\text{ Hz}$-es mintavételezéssel lefuttatott nyers képfeldolgozás $156\,450$ másodperces sort és $127$ oszlopot állított elő (\texttt{LCK\_Summer\_2026\_Raw\_Master.csv}). Ebből $13\,668$ másodperc ($8{,}7\%$) bizonyult rendezői visszajátszásnak (\texttt{STATUS\_REPLAY}); ezek kiszűrése és a jellemzőképzés után $142\,782$ élő játékmenet-másodperc maradt a tisztított tanítóállományban (\texttt{LCK\_Summer\_2026\_Cleaned\_ML.csv}, $203$ oszlop). Mivel a profi közvetítésekhez nincs API, mind a $81$ mérkőzéshez külön összeállítottam a hivatalos versenyjegyzőkönyvi ellenőrzőtáblát is (\texttt{official\_lck\_results.csv}), amely rögzíti a hivatalos győztest, a játékidőt és a végső csapatstatisztikákat.
+
+A második korpuszt azért hoztam létre, hogy a rendszert hétköznapi felhasználói visszajátszásokon is tesztelhessem, és szerveroldali referenciaadatok (\emph{Ground Truth}) ellenében pontosan lemérhessem a képfelismerés hibáit. Fontos technikai különbség, hogy a játékkliensből letölthető \texttt{.rofl} (\emph{Replay of League}) állomány nem videófájl, hanem egy néhány megabájtos, zárt bináris parancsnapló, amely csupán a szerveroldali játékeseményeket tárolja: képfeldolgozó könyvtárakkal közvetlenül nem nyitható meg, és kizárólag az adott játékverziójú hivatalos kliens motorja képes lejátszani. Ezért az európai (\texttt{EUN1}) szerveren lejátszott $10$ darab egyéni rangsorolt mérkőzés \texttt{.rofl} visszajátszását a kliens nézői módjában nyitottam meg, majd a beépített felvevővel négyszeres ($\approx 4\times$) lejátszási sebesség mellett rögzítettem őket szabványos, $1920 \times 1080$-as felbontású, $60\text{ FPS}$-es \texttt{.webm} videófájlokba, amelyeket az OpenCV már közvetlenül képes képkockánként feldolgozni. A sebességarányos mintavételezés után a nyers kinyerés $16\,569$, a megtisztított idősor pedig $14\,138$ valós játékmásodpercet tartalmaz (\texttt{Classic\_2026\_Cleaned\_ML.csv}). Ehhez a tíz mérkőzéshez az egyedi mérkőzésazonosítók alapján lekérdeztem a hivatalos \emph{Riot Match-v5} és \emph{Timeline API}~\cite{riotapi2026} naplókat is ($100$ játékos-összesítő sort, $2\,910$ perces szerverállapotot és $10\,906$ ezredmásodperces eseményt), majd másodpercre pontosan összefűztem őket a videóból kinyert adatokkal. A két mérkőzéskorpusz főbb jellemzőit a~\ref{tab:korpuszok}.~táblázat veti össze.
+
+\begin{table}[H]
+    \centering
+    \caption{A feldolgozott két teljes mérkőzéskorpusz főbb mennyiségi és játékmenetbeli mutatói.}
+    \label{tab:korpuszok}
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Jellemző} & \textbf{LCK Summer 2026} & \textbf{Classic 2026} \\
+        \midrule
+        Forrásvideók típusa & Profi e-sport adás (\texttt{1x}, \texttt{.mp4}) & Kliensbeli visszajátszás (\texttt{4x}, \texttt{.webm}) \\
+        Mérkőzések száma & $81$ meccs ($29$ Bo3/Bo5 széria) & $10$ rangsorolt meccs (\texttt{EUN1}) \\
+        Nyers / élő másodpercek & $156\,450$ / $142\,782\text{ s}$ ($39{,}7\text{ óra}$) & $16\,569$ / $14\,138\text{ s}$ ($3{,}9\text{ óra}$) \\
+        Kék / piros győzelmek & $48$ kék ($59{,}26\%$) / $33$ piros & $3$ kék ($30{,}0\%$) / $7$ piros \\
+        Átlagos meccshossz és harc & $32{,}9\text{ perc}$, átl.\ $26{,}8\text{ kill/meccs}$ & $27{,}7\text{ perc}$, átl.\ $57{,}7\text{ kill/meccs}$ \\
+        Előforduló egyedi bajnokok & $106$ különböző bajnok & $74$ különböző bajnok ($46$ közös) \\
+        Külső referencia (Ground Truth) & Hivatalos versenyjegyzőkönyv & \emph{Riot Match-v5} és \emph{Timeline API} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\subsection{Statikus referencia-adatbázis és sablonkészlet}
+\label{subsec:datadragon}
+
+A portrék, tárgyak és idézői képességek felismeréséhez a rendszer a \emph{Riot Data Dragon}~\cite{riotapi2026} hivatalos, \texttt{16.22.1}-es szezonbeli kiadásából szinkronizált helyi képtárat használja, összesen $454$ frissített alapikonnal. A nyers fájlkészlet közvetlen betöltése azonban sok téves találatot okozott, mert a kiadói csomag más játékmódok (\emph{ARAM}, \emph{Arena}, \emph{TFT}) nem megvásárolható vagy duplikált ikonjait is tartalmazza, ezért mindhárom kategóriában célzott szűrést vezettem be.
+
+A bajnokok azonosításához a \texttt{Champion tiles/} könyvtár elsődlegesen a tiszta, $120 \times 120$ képpontos négyzetes fejportrékat (\texttt{.png}, $173$ darab) tölti be, és csak hiány esetén nyúl vissza a töltőképernyős álló képekhez (\texttt{.jpg}, $2\,542$ darab), így a 2026-os szezon új és átdolgozott hősei is hiánytalanul, mind a $174$ bajnokra kiterjedően szerepelnek a tudásbázisban.
+
+A tárgyaknál az \texttt{Items/} mappa $960$ képfájlját az \texttt{item\_data.json} metaadatai ($863$ tárgybejegyzés) alapján szűrtem meg: a rendszer kizárólag a \emph{Summoner's Rift} pályán (\texttt{maps["11"]}) ténylegesen megvásárolható $254$ bolti tárgyat tartja meg a normál rekeszek keresési terében, míg a három őrszemet (\emph{Stealth Ward} \texttt{3340}, \emph{Farsight Alteration} \texttt{3363}, \emph{Oracle Lens} \texttt{3364}) külön szótárba választja le, hogy az őrszemek ne jelenhessenek meg hamis találatként a sima tárgyhelyeken. Hasonló módon a \texttt{Spells/} könyvtár $34$ ikonjából egy szigorú fehérlista csak a kilenc szabványos idézői képességet tölti be (kiegészítve a dzsungeles \emph{Smite} kék és piros továbbfejlesztett színváltozataival). Ezt a készletet egészíti ki a gyökérkönyvtárban rögzített négy mestersablon: a felső LCK-szárny embléma (\texttt{lck\_wings\_template.png}), az alsó tárgytábla fejléce (\texttt{lck\_banner\_template.png}), az adásbeli visszajátszás-felirat (\texttt{lck\_replay\_template.png}), valamint a tiszta pályatérkép (\texttt{summoners\_rift\_clean\_map.png}).

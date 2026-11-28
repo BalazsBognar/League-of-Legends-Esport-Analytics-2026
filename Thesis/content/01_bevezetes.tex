@@ -1,0 +1,46 @@
+%----------------------------------------------------------------------------
+\chapter{Bevezetés}
+\label{chap:bevezetes}
+%----------------------------------------------------------------------------
+
+\section{Motiváció és problémafelvetés}
+\label{sec:motivacio}
+
+Az elmúlt években az elektronikus sportok (e-sportok) nézettsége és szakmai háttere eljutott arra a szintre, ahol az adatalapú elemzés már nem puszta érdekesség, hanem a felkészülés és a közvetítések szerves része. A hagyományos csapatsportokban -- például a labdarúgásban vagy a kosárlabdában -- régóta használnak optikai követőrendszereket a játékosok mozgásának rögzítésére és a mérkőzések állásának statisztikai értékelésére. Az e-sport esetében viszont a nyílt kutatási módszertan jóval lassabban indult el~\cite{maymin2018optical}. Ez azért is furcsa, mert a mérkőzések teljes egészében digitális térben zajlanak, vagyis a játékmotorban minden esemény és pozíció pontosan ismert -- csakhogy ezekhez a belső adatokhoz külső szemlélőként nem férünk hozzá.
+
+A kompetitív játékok közül a \emph{League of Legends} (LoL) különösen jó terepet ad a gépi tanulási módszerek kipróbálására. Egy mérkőzés követésekor a nézők, az edzők és az elemzők számára is az egyik legérdekesebb kérdés az, hogy az adott pillanatban melyik csapatnak mekkora esélye van a győzelemre (\emph{Win Probability})~\cite{hodge2021win}. Mivel egy korai előny vagy hátrány jelentősége a játékidő előrehaladtával és a csapatok felállásával folyamatosan változik, az esélyeket nem lehet pusztán egy-két nyers számból fejből megítélni. A témaválasztásomat is ez motiválta: a szubjektív kommentátori és játékosi becslések helyett olyan reprodukálható rendszert szerettem volna építeni, amely másodperces felbontásban képes követni a mérkőzések alakulását és számszerűsíteni a fordulópontokat.
+
+Amikor azonban valós meccsadatokra szeretnénk modellt építeni, hamar beleütközünk az adatok elérhetőségének korlátaiba. A kiadó hivatalos \emph{Riot Games API} felülete~\cite{riotapi2026} ugyan lehetőséget ad mérkőzésazonosító alapján a nyilvános szervereken játszott egyéni rangsorolt (\emph{Solo Queue}) meccsek lekérdezésére, de a részletes állapotadatokat csak percenkénti felbontásban menti el, így a néhány másodperc alatt eldőlő csapatharcok részletei elvesznek. Ennél is nagyobb gond, hogy a legmagasabb színvonalú, szervezett csapatjátékot mutató profi bajnokságok -- például a dél-koreai \emph{LCK} -- zárt verseny-szervereken futnak. Ezekhez egyáltalán nincs nyilvános API-hozzáférés, így a tisztán szerveroldali lekérdezésre építő eszközök sem a profi e-sport közvetítéseket, sem az azonosító nélküli videófelvételeket nem tudják kezelni.
+
+Pedig maga a videókép szinte minden fontos információt tartalmaz: a közvetítések és a nézői visszajátszások képernyőjén végig ott láthatók a csapatok főbb mutatói, a játékosok állapota és a térképi mozgások. Ezek automatikus kinyerése viszont már korántsem triviális. A profi adások egyedi grafikája eltér a sima kliensbeli visszajátszások felületétől, a felvételeket gyakran gyorsítva veszik fel, a rendezői bejátszások és visszajátszások időről időre kitakarják a képernyő egyes részeit, a nyers képfelismerést és az optikai karakterfelismerést (\emph{OCR}) pedig olvasási hibák terhelik. A dolgozat alapvető kérdése ezért az, hogyan lehet nyers mérkőzésvideókból -- kiegészítve az azonosító alapján lekérdezhető adatokkal -- tiszta, fizikailag ellentmondásmentes idősort előállítani, majd erre jól kalibrált, torzításmentes győzelmi esélybecslést építeni.
+
+
+\section{A szakdolgozat célkitűzései}
+\label{sec:celkituzesek}
+
+A munka legfőbb célja egy olyan számítógépes látásra és gépi tanulásra épülő feldolgozórendszer elkészítése volt, amellyel valódi, professzionális e-sport mérkőzések közvetítéseiből tudunk másodperces felbontású követési (\emph{tracking}) és állapotadatokat előállítani, majd ezek alapján megbecsülni a csapatok pillanatnyi győzelmi valószínűségét. Mivel a profi meccsekhez nincs nyilvános szerveroldali adatforrás, a hangsúly azon van, hogy pusztán a videófolyamból hozzunk létre elemzésre és modelltanításra alkalmas adathalmazt -- úgy, hogy a rendszer a klasszikus nézői visszajátszásokkal és a mérkőzésazonosító alapú lekérdezéssel is működjön.
+
+A feladat megvalósítása öt fő lépésre bontható:
+\begin{enumerate}
+    \item megvizsgálni a profi közvetítési (\emph{Broadcast HUD}) és a klasszikus nézői (\emph{Classic Spectator HUD}) felületekről kinyerhető vizuális információkat, majd összeállítani és kézzel annotálni a detektorok tanításához szükséges képadathalmazt;
+    \item kidolgozni egy olyan képfeldolgozó és OCR-alapú megoldást (\emph{pipeline}-t), amely a kistérképen és a főképernyőn követi a játékosokat, sablonillesztéssel és színalapú méréssel felismeri a bajnokokat, a tárgyakat és az életerőcsíkokat, kiolvassa a képernyőn megjelenő számértékeket, végül a játék szabályaira épülő szűréssel eltávolítja a detekciós hibákat;
+    \item betanítani és behangolni különböző -- lineáris, fa-alapú gradiens-boosting és idősoros neurális -- modelleket a kinyert vizuális jellemzőkön, ügyelve a mérkőzésszintű szétválasztásra, az oldalválasztási torzítás kezelésére, valamint a profi és a nézői felvételek közös tanítására;
+    \item ellenőrizni mind a képfelismerés, mind a predikciók megbízhatóságát: a videóból kinyert adatokat összevetni hivatalos mérkőzéseredményekkel és szerveroldali referenciaadatokkal, a modelleket pedig osztályozási és valószínűségi kalibrációs mutatókkal kiértékelni;
+    \item elkészíteni és üzembe helyezni egy interaktív webalkalmazást, amelyben a kinyert meccsek visszajátszhatók, mérkőzésazonosító alapján új meccsek elemezhetők, illetve saját videórészletek is feltölthetők élő detekcióra és esélybecslésre.
+\end{enumerate}
+
+
+\section{A dolgozat felépítése}
+\label{sec:felepites}
+
+A dolgozat felépítése a fejlesztés lépéseit követi, összesen hét fejezetben.
+
+A~\ref{chap:hatter}.~fejezet röviden összefoglalja a \emph{League of Legends} elemzéséhez szükséges alapfogalmakat, áttekinti a sport- és e-sport-analitika kapcsolódó irodalmát, majd bemutatja a felhasznált képfelismerési és gépi tanulási módszerek elméleti alapjait.
+
+A~\ref{chap:adathalmaz}.~fejezet a mérkőzésvideókból kinyerhető vizuális elemekkel foglalkozik. Összeveti a profi közvetítési felület és a klasszikus nézői nézet felépítését, ezután ismerteti a tanítóképek gyűjtését, a kézi annotálás menetét és a feldolgozott mérkőzéskorpuszokat.
+
+A~\ref{chap:cv_ocr}.~fejezet mutatja be magát a képfelismerő és karakterfelismerő rendszert: a kistérképi objektumdetekciót és szerepkör-követést, a sablonillesztéses és színalapú állapotkiolvasást, az OCR-modulokat, valamint a hibás kiolvasásokat javító szűrőket. A fejezet végén hivatalos jegyzőkönyvek és szerveroldali adatok segítségével mérjük le, mennyire pontos a kinyert tracking-adathalmaz.
+
+Az~\ref{chap:modellezes}.~fejezet a győzelmi valószínűség becslésére tanított modelleket és azok hangolását írja le. Kitér a kék oldali torzítás okaira és javítására, a hiperparaméter-keresés tapasztalataira, a bináris és kalibrációs kiértékelésre, valamint arra, hogyan vihetők át a profi meccseken tanult modellek klasszikus visszajátszásokra.
+
+A~\ref{chap:alkalmazas}.~fejezet a demonstrációs webalkalmazás felépítését, négy fő nézetét, üzembe helyezését és működési tesztjeit mutatja be. Végül a~\ref{chap:osszefoglalas}.~fejezet foglalja össze az eredményeket és a lehetséges továbbfejlesztési irányokat.

@@ -820,12 +820,79 @@ with tab_bench:
         st.markdown("#### LCK Summer 2026 Held-Out Test Benchmarks")
         st.dataframe(bm_df, hide_index=True, width="stretch")
 
-        fig_bm = go.Figure()
-        for metric, color in [("ROC_AUC", "#22c55e"), ("Brier_Score", "#ef4444"), ("LogLoss", "#f97316")]:
-            if metric in bm_df.columns:
-                fig_bm.add_trace(go.Bar(x=bm_df["Model"], y=bm_df[metric], name=metric, marker_color=color))
-        fig_bm.update_layout(template="plotly_dark", barmode="group", height=360, title="Model Metric Comparison")
-        st.plotly_chart(fig_bm, width="stretch")
+        bc1, bc2 = st.columns(2)
+        with bc1:
+            fig_cls = go.Figure()
+            cls_specs = [
+                ("Accuracy", "Accuracy", "#38bdf8"),
+                ("Precision", "Precision", "#a855f7"),
+                ("Recall", "Recall (Blue)", "#3b82f6"),
+                ("Red Recall", "Recall (Red)", "#f43f5e"),
+                ("F1 Score", "F1 Score", "#14b8a6"),
+                ("AUC Score", "ROC-AUC", "#22c55e"),
+                ("ROC_AUC", "ROC-AUC", "#22c55e"),
+            ]
+            seen_lbls = set()
+            for col_name, disp_lbl, color in cls_specs:
+                if col_name in bm_df.columns and disp_lbl not in seen_lbls:
+                    seen_lbls.add(disp_lbl)
+                    fig_cls.add_trace(
+                        go.Bar(
+                            x=bm_df["Model"],
+                            y=bm_df[col_name],
+                            name=disp_lbl,
+                            marker_color=color,
+                            text=bm_df[col_name].round(3),
+                            textposition="outside",
+                        )
+                    )
+            fig_cls.update_layout(
+                template="plotly_dark",
+                barmode="group",
+                height=400,
+                showlegend=True,
+                title="Binary Classification & ROC-AUC (Higher is Better)",
+                yaxis=dict(title="Score", range=[0, 1.14]),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                margin=dict(l=20, r=20, t=68, b=20),
+            )
+            st.plotly_chart(fig_cls, width="stretch")
+
+        with bc2:
+            fig_bm = go.Figure()
+            loss_specs = [
+                ("LogLoss", "Log Loss", "#f97316"),
+                ("Brier Score", "Brier Score", "#ef4444"),
+                ("Brier_Score", "Brier Score", "#ef4444"),
+                ("ECE", "ECE (Calibration Error)", "#eab308"),
+            ]
+            seen_loss = set()
+            max_loss_y = 0.7
+            for col_name, disp_lbl, color in loss_specs:
+                if col_name in bm_df.columns and disp_lbl not in seen_loss:
+                    seen_loss.add(disp_lbl)
+                    max_loss_y = max(max_loss_y, float(bm_df[col_name].max()) * 1.22)
+                    fig_bm.add_trace(
+                        go.Bar(
+                            x=bm_df["Model"],
+                            y=bm_df[col_name],
+                            name=disp_lbl,
+                            marker_color=color,
+                            text=bm_df[col_name].round(3),
+                            textposition="outside",
+                        )
+                    )
+            fig_bm.update_layout(
+                template="plotly_dark",
+                barmode="group",
+                height=400,
+                showlegend=True,
+                title="Probabilistic Loss & Calibration Error (Lower is Better)",
+                yaxis=dict(title="Loss / Error", range=[0, max_loss_y]),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                margin=dict(l=20, r=20, t=68, b=20),
+            )
+            st.plotly_chart(fig_bm, width="stretch")
 
     st.divider()
     st.markdown("#### Per-Match Error & Upset Audit (Find Mispredicted Matches)")

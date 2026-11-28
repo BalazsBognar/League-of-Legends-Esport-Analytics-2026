@@ -1,0 +1,30 @@
+\pagenumbering{roman}
+\setcounter{page}{1}
+
+\selecthungarian
+
+%----------------------------------------------------------------------------
+% Magyar nyelvű kivonat
+%----------------------------------------------------------------------------
+\chapter*{Kivonat}\addcontentsline{toc}{chapter}{Kivonat}
+
+% TODO: A teljes szöveg elkészülte után véglegesítendő (kb. fél–egy oldal).
+A szakdolgozat egy számítógépes látásra és gépi tanulásra épülő elemzőrendszert mutat be, amely \emph{League of Legends} mérkőzések videófelvételeiből állít elő másodperces felbontású követési (\emph{tracking}) adatokat, és ezekből becsüli meg a csapatok győzelmi valószínűségét (\emph{Win Probability}). Mivel a professzionális e-sport közvetítések részletes eseménynaplói nyilvános API-n keresztül nem érhetők el, a kidolgozott feldolgozólánc közvetlenül az adások és visszajátszások képernyőképéből nyeri ki a játékállapot-jellemzőket \emph{YOLOv8} objektumdetekció, sablonillesztés és optikai karakterfelismerés (\emph{OCR}) segítségével. A kinyert és fizikailag ellentmondásmentesre szűrt idősoron regularizált logisztikus regressziós, gradiens-boosting (\emph{XGBoost}) és kauzális \emph{LSTM} modelleket tanítottam és kalibráltam, majd az elkészült rendszert interaktív webalkalmazásban helyeztem üzembe.
+
+\vfill
+\selectenglish
+
+%----------------------------------------------------------------------------
+% English Abstract
+%----------------------------------------------------------------------------
+\chapter*{Abstract}\addcontentsline{toc}{chapter}{Abstract}
+
+% TODO: Finalize after completing all chapters (approx. half to one page).
+This thesis presents an artificial intelligence and computer vision-based analytics system designed to extract structured in-game telemetry from \emph{League of Legends} match broadcasts and estimate real-time team win probabilities at one-second resolution. Because granular telemetry for professional esports broadcasts is unavailable through public APIs, the proposed multimodal pipeline combines fine-tuned \emph{YOLOv8} object detection, template matching, and optical character recognition (\emph{OCR}) with physics-aware state filtering across both professional broadcast (\emph{LCK}) and classic spectator HUD layouts. Using the extracted visual features, regularized Logistic Regression, gradient-boosted decision trees (\emph{XGBoost}), and causal masked \emph{LSTM} architectures are trained, calibrated, and rigorously audited against official match records and Riot Match-v5 server ground truth, and deployed within an interactive \emph{Streamlit} web application.
+
+\vfill
+\selectthesislanguage
+
+\newcounter{romanPage}
+\setcounter{romanPage}{\value{page}}
+\stepcounter{romanPage}

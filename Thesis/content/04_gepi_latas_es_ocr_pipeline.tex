@@ -1,0 +1,120 @@
+%----------------------------------------------------------------------------
+\chapter{Számítógépes látás és OCR alapú telemetria-kinyerő módszertan}
+\label{chap:cv_ocr}
+%----------------------------------------------------------------------------
+
+\section{A képfeldolgozó rendszer architektúrája}
+\label{sec:pipeline_arch}
+
+A 3.~fejezetben bemutatott öt képernyőzóna feldolgozásához nem elegendő különálló szkripteket futtatni, mert az egyes részmodulok szorosan építenek egymás eredményére: a kistérképi szerepkör-azonosításhoz például előbb ismerni kell a mérkőzés tíz bajnokát, a karakterfelismeréshez pedig tudni kell, melyik felülettípust és milyen lejátszási sebességű felvételt látjuk. Ezért a teljes képfeldolgozó folyamatot egyetlen önálló, külső segédfájloktól független keretosztályba (\texttt{CompleteBroadcastPipeline}) szerveztem, amely ugyanabban a formában fut a kutatási notebookokban és a 6.~fejezetben bemutatott webalkalmazásban is.
+
+\subsection{Kétfázisú feldolgozási elv és moduláris felépítés}
+\label{subsec:ketfazisu_arch}
+
+Egy félórás mérkőzés feldolgozásánál komoly számítási veszteséget okozna, ha minden egyes másodpercben újra megpróbálnánk azonosítani a tíz kiválasztott bajnokot és a húsz idézői képességet a teljes, $174$ hősös adatbázis ellenében, miközben ezek a meccs elejétől a végéig változatlanok maradnak. A feldolgozó ezért két jól elkülönülő szakaszra bontja a videó elemzését (lásd a~\ref{fig:cv_pipeline_arch}.~ábrát).
+
+Az első, egyszeri felderítő fázis a videó megnyitásakor fut le néhány korai mintaképkockán. A rendszer itt dönti el automatikusan a közvetítési felület típusát (\texttt{lck} vagy \texttt{classic}), megbecsüli a felvétel lejátszási sebességét, majd a játékosportrékból meghatározza a két csapat öt-öt bajnokát és azok idézői képességeit. A felismert tíz hőshöz rögtön el is készíti a kör alakú kistérképi referenciasablonokat, és a teljes feloldott környezetet videófájlonként gyorsítótárba (\texttt{video\_context\_cache}) menti, így az interaktív elemzőben késleltetés nélkül lehet váltani a különböző meccsek vagy időpontok között anélkül, hogy az előző videó adatai átszivárognának.
+
+A második fázis végzi a tényleges, másodperces játékidő-lépésközű ($1\text{ Hz}$) adatgyűjtést a mérkőzés teljes hosszán. Minden mintavételezett képkockán először két gyors előszűrő fut le: LCK adásoknál a bal felső sarok sablonillesztése kiszűri a rendezői visszajátszásokat (\texttt{STATUS\_REPLAY}), az alsó sáv fejlécének ellenőrzése pedig eldönti, hogy éppen a részletes tárgytábla vagy egy szponzori betét látható-e. Ha a képkocka élő játékmenetet mutat, a vezérlés négy zónaspecifikus modulhoz kerül: a felső sáv karakterfelismerőjéhez, az oldalsó játékoskártyák szint- és sávkiolvasójához, az alsó tárgytábla elemzőjéhez, valamint a YOLOv8 detektort, a kamera-téglalapot és a magyar algoritmust összekapcsoló térbeli követőhöz. A képkockánként összeállított nyers ($127$ oszlopos) telemetriasorok végül a játékszabályokra épülő utószűrőbe kerülnek, amely előállítja a modellezésre kész idősort.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/cv_pipeline_arch.png}
+    \caption{A \texttt{CompleteBroadcastPipeline} kétfázisú felépítése a kezdeti felderítéstől a tisztított másodperces idősor előállításáig.}
+    \label{fig:cv_pipeline_arch}
+\end{figure}
+
+\subsection{Automatikus felülettípus- és lejátszásisebesség-felismerés}
+\label{subsec:hud_es_sebesseg}
+
+Ahhoz, hogy a rendszer kézi beállítás nélkül fogadhasson televíziós e-sport-közvetítéseket és kliensbeli visszajátszásokat is, még a koordinátarácsok kiválasztása előtt fel kell ismernie a felület típusát. Ezt a \texttt{detect\_hud\_mode} eljárás végzi a felső eredményjelző közepén keresett LCK-szárny embléma (\texttt{lck\_wings\_template.png}) normált keresztkorrelációs illesztésével. A tesztek alapján a mutató élesen szétválasztja a két esetet: LCK adásokon az illesztési pontszám jellemzően $0{,}90$ felett alakul, míg klasszikus nézői felületen a háttérzaj szintjén marad, így egy $0{,}55$-ös döntési küszöb egyértelműen kiválasztja a megfelelő képpont-koordinátákat és színfeldolgozási ágat.
+
+A kliensbeli \texttt{.rofl} visszajátszásokból rögzített \texttt{.webm} videófelvételeknél egy másik gyakorlati nehézséget is meg kellett oldani. Amikor egy játékos vagy elemző képernyőfelvételt készít egy félórás meccsről, gyakran felgyorsítja a lejátszást kétszeres ($2\times$), négyszeres ($4\times$) vagy nyolcszoros ($8\times$) sebességre, hogy ne kelljen valós időben végigvárnia a rögzítést. Ha egy $4\times$-es sebességű videóból egyszerűen másodpercenként vennénk ki egy képkockát, akkor valójában csak négy játékmásodpercenként kapnánk adatot, a gördülő időablakos szűrők pedig a négyszeresükre nyúlnának.
+
+Ennek automatikus kezelésére a feldolgozó a videó elején több $\tau_k$ videó-időpontban kiolvassa a felső játékórát ($t_{\text{game}, k}$), és az egymást követő leolvasások hányadosainak mediánjából becsüli meg a lejátszási sebességet:
+\begin{equation}
+    \hat{v} = \operatorname{median}_{k} \left( \frac{t_{\text{game}, k+1} - t_{\text{game}, k}}{\tau_{k+1} - \tau_k} \right),
+    \label{eq:playback_speed}
+\end{equation}
+majd a kapott értéket a kliensben választható $\{1, 2, 4, 8\}$ diszkrét fokozatok legközelebbi elemére kerekíti. A medián használata megvédi a becslést attól, ha egy-egy mintaképkockán az OCR eltéveszti az órát. A klasszikus korpusz mind a tíz gyorsított \texttt{.webm} felvételén a nyers meredekség a $[3{,}97;\, 4{,}02]$ sávba esett, így az algoritmus mind a tíz meccset hibátlanul $4\times$-es sebességűnek azonosította. A felismert $v$ szorzó ismeretében a rendszer már közvetlenül \texttt{fps = $v$} sűrűséggel olvassa ki a videót (négyszeres gyorsításnál másodpercenként négy képkockát), így a kimeneti táblázat minden sora a felvétel sebességétől függetlenül pontosan egy valós játékmásodpercnek felel meg.
+
+\section{YOLOv8 objektumdetekció és térbeli szerepkör-azonosítás (Re-ID)}
+\label{sec:yolo_reid}
+
+A képernyőn szabadon mozgó hősök követése három egymásra épülő lépésből áll: először egy mélytanulási detektor megtalálja a kistérképi portréikonokat és a főképernyőn látható életerőcsíkokat, majd egy kétállapotú geometriai leképező közös világkoordináta-rendszerbe vetíti őket, végül egy magyar algoritmusos párosító hozzárendeli a pontokat a tíz konkrét szerepkörhöz.
+
+\subsection{A YOLOv8n detektor iteratív fejlesztése és a bemeneti felbontás hatása}
+\label{subsec:yolo_iteraciok}
+
+Az objektumdetektálási feladatra az Ultralytics \emph{YOLOv8n} (\emph{nano})~\cite{jocher2023yolov8} architektúráját választottam. Mivel a feldolgozónak képkockánként a neurális hálózat mellett a sablonillesztéseket és a karakterfelismerést is le kell futtatnia, a modellcsalád legkisebb paraméterszámú változata jó egyensúlyt teremtett a számítási igény és a pontosság között. A tanítást három egymásra épülő iterációban végeztem el, és minden változatot pontosan ugyanazon a félretett, $120$ képkockás csapatharcos validációs klipen értékeltem ki (lásd a~\ref{tab:yolo_iteraciok}.~táblázatot).
+
+\begin{table}[H]
+    \centering
+    \caption{A tanított YOLOv8n modellváltozatok teljesítménye a rögzített, $120$ képkockás validációs klipen.}
+    \label{tab:yolo_iteraciok}
+    \small
+    \setlength{\tabcolsep}{4.5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xrrrrr@{}}
+        \toprule
+        \textbf{Modell} & \textbf{Felbontás (tanítóanyag)} & \textbf{mAP@50} & \textbf{mAP@50--95} & \textbf{Precision} & \textbf{Recall} & \textbf{Epoch} \\
+        \midrule
+        \textbf{YOLOv8n v1} & $640 \times 640$ ($3$ klip, $270$ kép) & $61{,}77\%$ & $39{,}86\%$ & $69{,}22\%$ & $60{,}73\%$ & $39 / 50$ \\
+        \textbf{YOLOv8n v2} & $1280 \times 1280$ ($5$ klip, $390$ kép) & $75{,}50\%$ & $49{,}89\%$ & $81{,}86\%$ & $69{,}59\%$ & $5 / 32$ \\
+        \textbf{YOLOv8n v3} & $1280 \times 1280$ ($8$ klip, $570$ kép) & $\mathbf{78{,}74\%}$ & $\mathbf{54{,}97\%}$ & $\mathbf{84{,}64\%}$ & $\mathbf{74{,}84\%}$ & $35 / 50$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Az első kiinduló modell (\texttt{v1}) a keretrendszer alapértelmezett, $640 \times 640$ képpontos bemeneti méretével tanult három klipen. Bár a főképernyő nagyobb életerőcsíkjait már ez a változat is felismerte, az összetett pontosság mindössze $61{,}77\%$-os \texttt{mAP@50} értéket ért el. A gyenge szereplés oka tisztán geometriai volt: amikor egy $1920 \times 1080$-as adásképet $640$ képpont szélesre kicsinyítünk, a kistérképen mozgó $22\text{--}26$ képpontos bajnokikonok alig $8\text{--}9$ képpontos foltokká zsugorodnak, így a konvolúciós rétegekben elmosódik a kék és piros szegély, valamint a hősök arca.
+
+A második iterációban (\texttt{v2}) öt klipre bővítettem a tanítóhalmazt, és a bemeneti felbontást $1280 \times 1280$ képpontra emeltem \texttt{batch = 8} kötegmérettel és korai megállítással (\texttt{patience = 15}). Ez az egyetlen módosítás hozta a teljes fejlesztés legnagyobb minőségi ugrását: az \texttt{mAP@50} mutató $+13{,}73$ százalékponttal $75{,}50\%$-ra, a pontosság (\emph{Precision}) pedig $81{,}86\%$-ra nőtt, mivel az apró kistérképi ikonok és a távoli életerőcsíkok kontúrjai élesek maradtak.
+
+A harmadik, végleges modellváltozat (\texttt{v3}) már két különböző bajnokfelállású és színvilágú mérkőzés (\emph{HLE--T1} és \emph{BFX--DK}) nyolc klipjén, összesen $570$ tanítóképkockán tanult a 3.2.~szakaszban bemutatott félfelügyelt előcímkézéssel. Az új hősök és csapatharc-helyzetek bevonásával az \texttt{mAP@50} érték $78{,}74\%$-ra, a szigorúbb \texttt{mAP@50--95} mutató $54{,}97\%$-ra, a találati pontosság pedig $84{,}64\%$-ra emelkedett ($0{,}35$-ös konfidenciaküszöb mellett). A modell általánosító képességét jól mutatja, hogy újratanítás nélkül a klasszikus nézői felület (\emph{Classic Spectator HUD}) kistérképén és életerőcsíkjain is megbízhatóan működött.
+
+\subsection{Kétállapotú koordináta-kinyerés és kamera-látómező fúzió}
+\label{subsec:ketallapotu_koordinata}
+
+A detektált határolókeretekből a rendszernek a \emph{Summoner's Rift} hivatalos, $[0;\, 14\,820] \times [0;\, 14\,820]$ egységes világkoordináta-rendszerében kell előállítania a játékosok pozícióját. Mivel a hősök a mérkőzés nagy részében külön ösvényeken mozognak, csapatharcokban viszont szorosan egymásra csúsznak a kistérképen, a koordináta-kinyerő képkockánként két működési állapot között vált.
+
+Amikor a kistérképen legalább hat bajnokikon látható, és a detektált középpontok közötti legkisebb euklideszi távolság eléri a $d_{\min} \ge 22$ képpontot, a követő normál kistérképi módban (\texttt{STATUS\_1\_MINIMAP}) dolgozik. A jobb alsó sarok $400 \times 400$ képpontos kivágásán belül az aktív játéktér LCK felületen az $[x_{\min}, x_{\max}] = [115, 394]$ és $[y_{\min}, y_{\max}] = [102, 381]$ ($279 \times 279\text{ px}$), klasszikus nézői felületen pedig a $[126, 394] \times [114, 382]$ ($268 \times 268\text{ px}$) négyzetre esik. Egy $(u_m, v_m)$ kistérképi középpont világkoordinátáit ebből egyszerű arányos skálázással és függőleges tengelytükrözéssel kapjuk meg, mivel a képfeldolgozásban az $y$ tengely lefelé, a játék világkoordinátáiban viszont a bal alsó kék bázistól felfelé növekszik:
+\begin{equation}
+    X_{\text{world}} = \frac{u_m - x_{\min}}{x_{\max} - x_{\min}} \cdot 14\,820, \qquad
+    Y_{\text{world}} = \left(1 - \frac{v_m - y_{\min}}{y_{\max} - y_{\min}}\right) \cdot 14\,820.
+    \label{eq:minimap_to_world}
+\end{equation}
+
+Amikor azonban egy sárkány- vagy Baron-harc során az ikonok egymásra torlódnak ($d_{\min} < 22\text{ px}$ vagy a kistérképen hatnál kevesebb különálló ikon marad), miközben a főképernyőn legalább két lebegő életerőcsík (\texttt{hp\_bar\_blue} vagy \texttt{hp\_bar\_red}) látható, a rendszer automatikusan átkapcsol csapatharc-feloldó módba (\texttt{STATUS\_2\_SCREEN\_FALLBACK}). Ilyenkor a kistérképen látható fehér kamera-téglalap (\emph{Camera Viewport}) teremti meg a kapcsolatot a főképernyő és a felülnézeti térkép között.
+
+A kamera-téglalap megtalálásához a \texttt{detect\_camera\_viewport} függvény kimaszkolja a kistérkép nagy fényerejű, színtelen képpontjait ($R, G, B > 175$, valamint $|B - G| < 30$ és $|G - R| < 30$). Mivel a fehér keret vonalát gyakran megszakítják a rajta áthaladó hősikonok, az algoritmus egy vízszintes ($15 \times 2$) és egy függőleges ($2 \times 15$) struktúráló elemmel morfológiai zárást hajt végre, így áthidalja a kitakart szakaszokat, majd kontúrszűréssel ($40\text{--}120\text{ px}$ szélesség, $30\text{--}90\text{ px}$ magasság) kiválasztja a látómező téglalapját. Ezt követően a főképernyő aktív játékterében ($x \in [0, 1920]$, $y \in [80, 810]$) észlelt minden egyes életerőcsík alsó éléhez $50$ képpontot hozzáadva ($y_{\text{foot}} = y_2 + 50$) meghatározzuk a karakter talppontját, arányosan belevetítjük a felismert kistérképi kamera-téglalapba, majd a~(\ref{eq:minimap_to_world}) összefüggéssel világkoordinátává alakítjuk.
+
+Fontos finomítás, hogy csapatharc közben sem dobjuk el válogatás nélkül az összes kistérképi észlelést. A hibrid fúzió csak azokat a kistérképi pontokat cseréli le a pontosabb főképernyős visszavetítésre, amelyek $18$ képponton belül esnek valamelyik visszavetített talpponthoz; a kamera látóterén kívül, más ösvényen egyedül játszó (\emph{split-pusholó}) bajnokok pozícióját továbbra is a kistérképről tartja meg (lásd a~\ref{fig:dual_state_tracking}.~ábrát).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.99\textwidth]{figures/dual_state_tracking.png}
+    \caption{A kétállapotú térbeli követés működése csapatharc közben (\texttt{STATUS\_2\_SCREEN\_FALLBACK}): a főképernyős életerőcsík-talppontok és a kistérképi kamera-keret kapcsolata~(a), valamint a kistérképi és főképernyős forrásokból egyesített világkoordináta-térkép~(b).}
+    \label{fig:dual_state_tracking}
+\end{figure}
+
+\subsection{Csapatnévsor-feloldás és magyar algoritmusos szerepkör-követés (Re-ID)}
+\label{subsec:magyar_reid}
+
+A puszta $(X, Y)$ pontfelhő még csak azt árulja el, hogy hol áll öt kék és öt piros játékos, azt viszont nem, hogy melyik pont tartozik például a felső ösvényeshez vagy a lövészhez. Ha egy $22 \times 22$ képpontos kistérképi ikont közvetlenül a játék összes ($174$) bajnoka és több ezer kinézete (\emph{skin}) között próbálnánk azonosítani, a kis felbontás miatt rengeteg lenne a tévesztés. Ehelyett a rendszer két lépcsőben csökkenti a keresési teret: a mérkőzés elején feloldja a tíz résztvevő bajnokot, majd másodpercenként már csak csapatonként öt ismert jelölt között keresi a legjobb egy-az-egyhez párosítást.
+
+Az első lépcsőben a \texttt{resolve\_clip\_roster\_and\_templates} eljárás több korai mintaképkockából állapítja meg a tíz résztvevő bajnokot és azok szerepkörét. Fontos kihasználni, hogy a szerepkörök (\emph{Top}, \emph{Jungle}, \emph{Mid}, \emph{ADC}, \emph{Support}) eldöntéséhez nincs szükség a játékosok korai mozgásának vizsgálatára, ami egy első szintű dzsungelbetörésnél (\emph{invade}) vagy profi ösvénycserénél (\emph{lane swap}) amúgy is félrevezető lenne. Mind az LCK közvetítési grafikája, mind a kliens nézői módja szigorúan rögzített függőleges sorrendben jeleníti meg a csapatok öt játékosát az oldalsó kártyákon és az alsó tárgytáblán egyaránt: felülről lefelé az első hely mindig a felső ösvényesé (\emph{Top}), a második a dzsungelesé (\emph{Jungle}), a harmadik a középső ösvényesé (\emph{Mid}), a negyedik a lövészé (\emph{ADC}), az ötödik pedig a támogatóé (\emph{Support}). A kivágott portré sorszáma tehát közvetlenül meghatározza a szerepkört: LCK adásokon az algoritmus a bal és jobb oldali játékoskártyák öt-öt portréját vágja ki, klasszikus nézői módban pedig elsődlegesen a nyitott alsó tárgytábla két középső portréoszlopát használja (ahol az arcképekbe nem lóg bele a szintjelző és a varázslatkeret, zárt táblánál pedig ott is visszanyúl az oldalsó kártyákhoz). LCK felületen a kétszeresre nagyított portrék \emph{SIFT} kulcspontjait a Lowe-féle arányteszttel ($d_1 < 0{,}75\, d_2$) veti össze a \texttt{Champion tiles} adatbázissal. Klasszikus nézői felületen, ahol a kliensbeli portrék kivágási léptéke eltérhet, és egyes hősök (például \emph{Yasuo}) vízszintesen tükrözve jelennek meg az alap töltőképernyős grafikához képest, a rendszer egy többskálás ($26\text{--}60\text{ px}$), vízszintes tükörpárokkal kiegészített sablonsorozatot kombinál a kétdimenziós \emph{HSV} színhisztogrammal és a \emph{SIFT}-illesztésekkel, majd a magyar algoritmussal globálisan választja ki a tíz bajnokot. A módszer mind az LCK-, mind a klasszikus tesztklipeken $10/10$-es ($100\%$-os) pontossággal azonosította a felállást.
+
+A második lépcsőben a rendszer még az inicializáláskor kivágja a tíz felismert játékosportré belső arcrégióját (LCK-n kihagyva az alsó szintszámot), $22 \times 22$ képpontra méretezi őket, egy $r = 0{,}42 \cdot d$ sugarú kör alakú maszkkal kizárja a külső csapatkeretet, és közvetlenül a fenti öt szerepkör-azonosítóhoz (\texttt{top}--\texttt{support}) rendelve tárolja el őket. Másodpercenként, egy adott csapat $i$-edik észlelt kistérképi ikonja és a csapat $j$-edik szerepkörének referenciasablonja között egy kombinált hasonlósági pontszámot számítunk:
+\begin{equation}
+    S_{i, j} = 0{,}4 \cdot \operatorname{NCC}_{\text{gray}}(i, j) + 0{,}6 \cdot \operatorname{HistCorr}_{\text{HSV}}(i, j),
+    \label{eq:reid_similarity}
+\end{equation}
+ahol a szürkeárnyalatos normált keresztkorreláció ($\operatorname{NCC}_{\text{gray}}$) az arcvonások szerkezetét, a körkörösen maszkolt \emph{HSV} színhisztogram-korreláció ($\operatorname{HistCorr}_{\text{HSV}}$) pedig a karakterek jellegzetes színvilágát méri. A $C_{i, j} = 1 - S_{i, j}$ költségmátrixra a Kuhn-féle magyar algoritmust (\texttt{scipy.optimize.linear\_sum\_assignment})~\cite{kuhn1955hungarian} futtatva minden észlelt ikon pontosan egy szerepkört kap, így két közeli pont soha nem kaphatja meg ugyanazt a bajnoknevet. Csapatharc-feloldó módban (\texttt{STATUS\_2\_SCREEN\_FALLBACK}) a kamerán kívüli kistérképi ikonok először lefoglalják saját szerepköreiket a fenti párosítással, a csapat fennmaradó, harcban álló szerepköreit pedig a rendszer vízszintes sorrendben hozzárendeli a főképernyőn detektált életerőcsíkokhoz, így csapatharc közben sem maradnak gazdátlan koordináták.
+
+\section{Optikai karakterfelismerés, HSV állapotmérés és tárgyfelismerés}
+\label{sec:ocr_hsv_items}
+% Felső HUD (idő, arany, gyilkosság, torony), oldalsó játékossávok (szint OCR, HSV pixelarány-alapú HP% és Mana%, idézőiképességek) és alsó Scoreboard (tárgyikonok, KDA, CS) kinyerése.
+
+\section{Fizikai korlátokra épülő zajszűrés és többforrású megbízhatósági értékelés}
+\label{sec:zajszures_es_cv_audit}
+% Monoton állapot- és mediánszűrők, visszajátszás/grafikai átfedés elutasítás; 81/81 (100%) hivatalos LCK jegyzőkönyvi validáció és másodperces Riot Match-v5 szerveroldali pontossági audit (arany r = 1,0000, CS, HP%, minimap pozícióhiba), valamint LCK vs. Classic eloszlásvizsgálat.

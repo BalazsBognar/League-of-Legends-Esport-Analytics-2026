@@ -225,6 +225,23 @@ Classic_clips/
 .matplotlib/
 .yolo_config/
 
+# --- LaTeX Auxiliary Build Files ---
+Thesis/*.aux
+Thesis/content/*.aux
+Thesis/include/*.aux
+Thesis/*.bbl
+Thesis/*.blg
+Thesis/*.fdb_latexmk
+Thesis/*.fls
+Thesis/*.lof
+Thesis/*.log
+Thesis/*.lot
+Thesis/*.out
+Thesis/*.synctex.gz
+Thesis/*.thm
+Thesis/*.toc
+.yolo_config/
+
 # --- Large Datasets & Frame Extractions ---
 Data/
 YOLO_Dataset/

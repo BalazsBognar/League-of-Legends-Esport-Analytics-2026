@@ -1,0 +1,45 @@
+{
+    "latex-workshop.latex.autoBuild.run": "onSave",
+    "latex-workshop.view.pdf.viewer": "tab",
+    "latex-workshop.latex.rootFile.doNotPrompt": true,
+    "latex-workshop.latex.rootFile.useSubFile": false,
+    "latex-workshop.latex.recipes": [
+        {
+            "name": "pdflatex -> bibtex -> pdflatex x2 (BME VIK)",
+            "tools": [
+                "pdflatex-miktex",
+                "bibtex-miktex",
+                "pdflatex-miktex",
+                "pdflatex-miktex"
+            ]
+        },
+        {
+            "name": "pdflatex (fast single pass)",
+            "tools": [
+                "pdflatex-miktex"
+            ]
+        }
+    ],
+    "latex-workshop.latex.tools": [
+        {
+            "name": "pdflatex-miktex",
+            "command": "C:/Users/Balázs/AppData/Local/Programs/MiKTeX/miktex/bin/x64/pdflatex.exe",
+            "args": [
+                "--enable-installer",
+                "-synctex=1",
+                "-interaction=nonstopmode",
+                "-file-line-error",
+                "%DOCFILE%.tex"
+            ],
+            "env": {}
+        },
+        {
+            "name": "bibtex-miktex",
+            "command": "C:/Users/Balázs/AppData/Local/Programs/MiKTeX/miktex/bin/x64/bibtex.exe",
+            "args": [
+                "%DOCFILE%"
+            ],
+            "env": {}
+        }
+    ]
+}

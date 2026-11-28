@@ -1,0 +1,20 @@
+%----------------------------------------------------------------------------
+\chapter{Győzelmi valószínűség modellezés, hangolás és megbízhatósági elemzés}
+\label{chap:modellezes}
+%----------------------------------------------------------------------------
+
+\section{Jellemzőtervezés, szivárgásmentes felosztás és a kék oldali torzítás kezelése}
+\label{sec:jellemzok_es_kektorzitas}
+% A 37 vizuális telemetria-jellemző + 36 bajnokváltozó (73 dimenzió), meccsszintű StratifiedGroupKFold felosztás, a kék oldali a priori torzítás (60,41%) és a korai játékbeli szimmetria diagnosztikája, valamint a meccshossz- és osztály-kiegyensúlyozott mintasúlyozás.
+
+\section{Gépi tanulási modellek felépítése és többnagyságrendű hiperparaméter-hangolása}
+\label{sec:modellek_es_hangolas}
+% Regularizált logisztikus regresszió (7 nagyságrendű C-keresés), 73 jellemzős XGBoost (192 konfigurációs nagyságrendi GridSearch és a tanulási ráta – faszám skálatörvény), valamint a maszkolt kauzális LoLWinPredictorLSTM architektúra.
+
+\section{Bináris osztályozási teljesítmény és valószínűségi kalibráció értékelése}
+\label{sec:binaris_es_kalibracio}
+% Részletes kiértékelés a félretett teszthalmazon (Accuracy, Precision, Blue/Red Recall, F1, Macro F1, ROC-AUC, Brier-pontszám, LogLoss, ECE, megbízhatósági diagram és jellemző-fontosságok).
+
+\section{Tartomány-adaptáció (LCK + Classic hibrid tanítás) és fúziós vizsgálat}
+\label{sec:domain_adaptacio}
+% Zero-Shot átviteli vizsgálat a Classic mérkőzésekre, közös LCK + Classic hibrid modellillesztés, valamint a vizuális telemetria és a szerveroldali objektívák komplementaritásának ablációs elemzése.

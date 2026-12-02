@@ -388,3 +388,178 @@ def stream_video_yolo_analysis(
     finally:
         pipeline.model.predict = orig_predict
         cap_seq.release()
+
+
+MATCH_STREAM_MAP = {
+    "LCK2026_01_GEN_vs_HLE_G4": "Streams/GEN vs HLE Game4.mp4",
+    "LCK2026_02_GEN_vs_HLE_G3": "Streams/GEN vs HLE Game3.mp4",
+    "LCK2026_03_GEN_vs_HLE_G2": "Streams/GEN vs HLE Game2.mp4",
+    "LCK2026_04_GEN_vs_HLE_G1": "Streams/GEN vs HLE Game1.mp4",
+    "LCK2026_05_T1_vs_HLE_G4": "Streams/HLE vs T1 Game4.mp4",
+    "LCK2026_06_T1_vs_HLE_G3": "Streams/HLE vs T1 Game3.mp4",
+    "LCK2026_07_T1_vs_HLE_G2": "Streams/HLE vs T1 Game2.mp4",
+    "LCK2026_08_T1_vs_HLE_G1": "Streams/HLE vs T1 Game1.mp4",
+}
+
+MATCH_STREAM_OFFSETS = {
+    "LCK2026_01_GEN_vs_HLE_G4": 147.0,
+    "LCK2026_02_GEN_vs_HLE_G3": 143.0,
+    "LCK2026_03_GEN_vs_HLE_G2": 161.0,
+    "LCK2026_04_GEN_vs_HLE_G1": 138.0,
+    "LCK2026_05_T1_vs_HLE_G4": 131.0,
+    "LCK2026_06_T1_vs_HLE_G3": 164.3,
+    "LCK2026_07_T1_vs_HLE_G2": 144.0,
+    "LCK2026_08_T1_vs_HLE_G1": 145.0,
+}
+
+
+def resolve_local_stream_for_match(match_id: str) -> Optional[str]:
+    """Return local broadcast MP4 path if available for the given match_id."""
+    cand = MATCH_STREAM_MAP.get(str(match_id))
+    if cand and os.path.exists(cand):
+        return cand
+    return None
+
+
+def load_yolo_detector_only(model_path: Optional[str] = None):
+    """Lightweight YOLOv8 loader for fast single-frame interactive scrubbing."""
+    from ultralytics import YOLO
+
+    weights = model_path or (get_available_yolo_weights()[0] if get_available_yolo_weights() else None)
+    if weights is None:
+        raise FileNotFoundError("No YOLO weights (.pt) found in weights/ or runs/.")
+    return YOLO(weights)
+
+
+def _detect_minimap_viewport_fast(minimap_bgr: np.ndarray) -> Optional[Tuple[int, int, int, int]]:
+    """Fast white camera-box detection on the 400x400 minimap crop."""
+    gray = cv2.cvtColor(minimap_bgr, cv2.COLOR_BGR2GRAY)
+    _, mask = cv2.threshold(gray, 225, 255, cv2.THRESH_BINARY)
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best = None
+    best_area = 0
+    for c in cnts:
+        x, y, w, h = cv2.boundingRect(c)
+        area = w * h
+        if 35 <= w <= 220 and 25 <= h <= 180 and area > best_area:
+            best_area = area
+            best = (x, y, x + w, y + h)
+    return best
+
+
+def render_match_explorer_frame(
+    video_path: str,
+    row: pd.Series,
+    max_dataset_video_sec: float,
+    yolo_model=None,
+    hud_mode: str = "lck",
+    conf_thresh: float = 0.35,
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Seek to the synchronized broadcast frame for Match Explorer and draw HUD + YOLOv8 overlays."""
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        return None
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    video_dur = total_frames / fps if fps > 0 else 0.0
+    if video_dur <= 0:
+        cap.release()
+        return None
+
+    curr_vsec = float(row.get("video_sec", row.get("game_sec", 0.0)))
+    mid_str = str(row.get("match_id", ""))
+    if mid_str in MATCH_STREAM_OFFSETS:
+        offset = MATCH_STREAM_OFFSETS[mid_str]
+    else:
+        offset = max(0.0, float(max_dataset_video_sec) - max(0.0, video_dur - 5.0))
+    target_vsec = float(np.clip(curr_vsec - offset, 0.0, max(0.0, video_dur - 0.2)))
+
+    cap.set(cv2.CAP_PROP_POS_FRAMES, min(int(target_vsec * fps), max(0, total_frames - 1)))
+    ok, frame = cap.read()
+    cap.release()
+    if not ok or frame is None:
+        return None
+
+    if frame.shape[1] != 1920 or frame.shape[0] != 1080:
+        frame = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_LINEAR)
+
+    raw_boxes = []
+    if yolo_model is not None:
+        res_list = yolo_model.predict(source=frame, conf=conf_thresh, imgsz=1280, verbose=False)
+        if res_list and len(res_list) > 0:
+            for box in res_list[0].boxes:
+                cls_id = int(box.cls[0].item())
+                raw_boxes.append(
+                    {
+                        "cls_id": cls_id,
+                        "label": YOLO_CLASS_NAMES.get(cls_id, f"cls_{cls_id}"),
+                        "conf": float(box.conf[0].item()),
+                        "xyxy": [int(v) for v in box.xyxy[0].tolist()],
+                    }
+                )
+
+    minimap_crop = frame[680:1080, 1520:1920].copy()
+    v_box = _detect_minimap_viewport_fast(minimap_crop)
+
+    sb_visible = False
+    if hud_mode == "lck" and os.path.exists("lck_banner_template.png"):
+        tmpl = cv2.imread("lck_banner_template.png", cv2.IMREAD_GRAYSCALE)
+        roi_g = cv2.cvtColor(frame[795:865, 830:1090], cv2.COLOR_BGR2GRAY)
+        if tmpl is not None and roi_g.shape[0] >= tmpl.shape[0] and roi_g.shape[1] >= tmpl.shape[1]:
+            res_tm = cv2.matchTemplate(roi_g, tmpl, cv2.TM_CCOEFF_NORMED)
+            sb_visible = bool(res_tm.max() > 0.55)
+
+    gsec = float(row.get("game_sec", 0.0))
+    m_time = f"{int(gsec // 60):02d}:{int(gsec % 60):02d}"
+    bg_k = f"{float(row.get('totalGold_t100', 0.0)) / 1000.0:.1f}K"
+    rg_k = f"{float(row.get('totalGold_t200', 0.0)) / 1000.0:.1f}K"
+
+    roles_order = ["top", "jungle", "mid", "adc", "support"]
+    spells_status = {"blue": {}, "red": {}}
+    inventory = {"blue": {}, "red": {}}
+    entities = []
+
+    for side in ("blue", "red"):
+        for r_name in roles_order:
+            lvl = int(round(float(row.get(f"{side}_{r_name}_level_clean", row.get(f"{side}_{r_name}_level", 1)))))
+            hp_v = float(row.get(f"{side}_{r_name}_hp_pct", 100.0))
+            spells_status[side][r_name] = {"level": lvl, "hp_pct": hp_v}
+            raw_it = str(row.get(f"{side}_{r_name}_items", "")) if pd.notna(row.get(f"{side}_{r_name}_items", "")) else ""
+            it_list = [tok for tok in raw_it.split(";") if tok.strip()]
+            inventory[side][r_name] = {"items": it_list}
+
+            wx = row.get(f"{side}_{r_name}_x", np.nan)
+            wy = row.get(f"{side}_{r_name}_y", np.nan)
+            if pd.notna(wx) and pd.notna(wy) and str(row.get(f"{side}_{r_name}_coord_status", "live")) == "live":
+                mx = float(wx) / 14820.0 * 400.0
+                my = (1.0 - float(wy) / 14820.0) * 400.0
+                entities.append(
+                    {
+                        "source": "Minimap",
+                        "team": side,
+                        "role": r_name,
+                        "champ": str(row.get(f"{side}_{r_name}_champ", "")),
+                        "minimap_pt": (mx, my),
+                    }
+                )
+
+    has_screen_hp = any(b["cls_id"] in (2, 3) for b in raw_boxes)
+    state = {
+        "hud_mode": hud_mode,
+        "viewport_bbox": v_box,
+        "spatial_entities": entities,
+        "scoreboard_visible": sb_visible,
+        "spells_status": spells_status,
+        "inventory": inventory,
+        "tracking_status": "STATUS_2_SCREEN_FALLBACK" if has_screen_hp else "STATUS_1_MINIMAP",
+        "top_hud": {
+            "match_time": m_time,
+            "blue_gold": bg_k,
+            "red_gold": rg_k,
+            "blue_kills": int(row.get("cum_CHAMPION_KILL_t100", 0)),
+            "red_kills": int(row.get("cum_CHAMPION_KILL_t200", 0)),
+            "blue_towers": int(row.get("cum_BUILDING_KILL_t100", 0)),
+            "red_towers": int(row.get("cum_BUILDING_KILL_t200", 0)),
+        },
+    }
+    return _annotate_live_frames(frame, raw_boxes, state, minimap_crop)

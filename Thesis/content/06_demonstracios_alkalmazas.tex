@@ -5,12 +5,120 @@
 
 \section{Rendszerarchitektúra és teljesítmény-optimalizáció}
 \label{sec:app_architektura}
-% A moduláris Streamlit alkalmazás (app.py és app_modules/) szoftverarchitektúrája, gyorsítótárazás és lusta (lazy) modellbetöltés.
+
+A kutatási notebookokban kifejlesztett képfeldolgozó algoritmusok és győzelmi valószínűségi modellek önmagukban csak kódfuttatással vizsgálhatók, ami megnehezíti egy mérkőzés fordulópontjainak interaktív áttekintését vagy egy új felvétel kipróbálását. Ennek áthidalására egy helyi környezetben (\texttt{localhost}) futó, böngészőből kezelhető demonstrációs webalkalmazást készítettem a Python-alapú \emph{Streamlit} keretrendszerben. A választást az indokolta, hogy a teljes háttérfolyamat -- az OpenCV képfeldolgozástól és a helyi \emph{Tesseract} karakterfelismerőtől az Ultralytics \emph{YOLOv8} detektoron át a \emph{TensorFlow/Keras} és \emph{XGBoost} modellekig -- ugyanabban a Python folyamatban fut, így nincs szükség külön webes keretrendszerre és a videóképkockák hálózati átalakítására a megjelenítő és a számítási réteg között.
+
+\subsection{Moduláris felépítés és adatkezelés}
+\label{subsec:app_modularis}
+
+Az alkalmazás felépítése szétválasztja a megjelenítési logikát és a négy háttérmodult (lásd a~\ref{fig:streamlit_app_arch}.~ábrát). A sötét téma és az alapvető felületi beállítások a \texttt{.streamlit/config.toml} konfigurációs fájlban szerepelnek, a belépési pontot pedig az \texttt{app.py} modul adja. Ez hangolja össze a négy fő funkcionális nézetet, építi fel az interaktív \emph{Plotly} grafikonokat, és kezeli a bal oldali vezérlősávot, ahol a felhasználó kiválaszthatja a modellcsomagot (\texttt{hybrid2026} vagy \texttt{lck2026}), ki- és bekapcsolhatja az egyes modellek esélygörbéit, állíthatja a \emph{YOLOv8} konfidenciaküszöbét, valamint megadhatja a saját \emph{Riot API} kulcsát (amelyet a program a helyi \texttt{.env} fájlból is automatikusan beolvas).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/streamlit_app_arch.png}
+    \caption{A demonstrációs \emph{Streamlit} webalkalmazás rétegzett felépítése, a négy feldolgozó háttérmodul és a hozzájuk kapcsolódó adat-, illetve modellforrások.}
+    \label{fig:streamlit_app_arch}
+\end{figure}
+
+A számítási feladatok az \texttt{app\_modules/} csomag négy különálló moduljában helyezkednek el:
+
+A \texttt{win\_prob\_engine.py} modul tölti be a kiválasztott modellcsomag skálázóját (\texttt{StandardScaler}), a logisztikus regressziós modellt, az \emph{XGBoost} faegyüttest és az egyedi \texttt{LoLWinPredictorLSTM} hálózatot. Ugyanez a modul végzi a~\ref{subsec:fizikai_zajszures}.~szakaszban bemutatott játékszabály-alapú adattisztítást (\texttt{clean\_raw\_cv\_dataframe}), amely egy nyers videófeldolgozási táblázatból előállítja a $73$ elemű modellbemenetet, majd kiszámítja a másodperces győzelmi valószínűségeket és az \emph{XGBoost}--\emph{LSTM} együttes átlagot.
+
+A \texttt{cv\_pipeline.py} modul felel az élő videóelemzésért: becsomagolja a~\ref{chap:cv_ocr}.~fejezetben ismertetett \texttt{CompleteBroadcastPipeline} osztályt, így a webes felület ugyanazt a kétmódú (\texttt{lck} / \texttt{classic}) detektálást, karakterfelismerést és magyar algoritmusos szerepkör-követést hajtja végre, mint amivel a tanító- és tesztkorpuszok készültek. Amikor a felhasználó saját videófájlt (\texttt{.mp4}, \texttt{.webm}, \texttt{.mkv} vagy \texttt{.avi}) tölt fel a böngészőben, az alkalmazás a memóriába érkező adatfolyamot a Python \texttt{tempfile} moduljával az operációs rendszer ideiglenes mappájába írja ki, hogy az OpenCV \texttt{VideoCapture} dekódere fájlelérési úton megnyithassa, majd az elemzés lefutása után (\texttt{finally} ágban) automatikusan törli az ideiglenes videófájlt a lemezről, és csak a kinyert táblázatot, valamint az animációt tartja meg a munkamenet memóriájában (\texttt{st.session\_state}). Beépített mintavideó választásakor a program másolás nélkül, közvetlenül a projekt mappáiból olvassa a felvételt.
+
+A \texttt{riot\_pipeline.py} modul kezeli az élő \emph{Riot Match-v5} és \emph{Timeline API} lekérdezéseket köztes \texttt{.json} fájlok mentése nélkül (\texttt{fetch\_riot\_match\_dfs}). A mérkőzésazonosító előtagjából (\texttt{EUN1}, \texttt{EUW1}, \texttt{KR}, \texttt{NA1}) automatikusan meghatározza a regionális Riot-kiszolgálót, a percenkénti szerverállapotokat másodperces (\texttt{1 Hz}) időrácsra interpolálja (\texttt{riot\_dfs\_to\_ml\_1hz}), és összefűzi a videós telemetriát a szerveroldali eseményekkel (\texttt{fuse\_cv\_with\_riot\_api}). Végül a \texttt{gif\_visualizer.py} modul rajzolja ki a \emph{Summoner's Rift} pályatérképi pozíciónézetet, és állítja elő a letölthető animált \texttt{.gif} összefoglalókat.
+
+\subsection{Lusta betöltés, gyorsítótárazás és folyamatos képkocka-feldolgozás}
+\label{subsec:app_optimalizacio}
+
+A \emph{Streamlit} futási modelljében minden felhasználói művelet -- például egy időcsúszka elmozdítása vagy egy jelölőnégyzet átkattintása -- elölről futtatja le a fő szkriptet. Gyorsítótárazás nélkül ez minden kattintásnál újraolvasná a több tíz megabájtos \texttt{.csv} állományokat és újratöltené a neurális hálózatokat. Ennek elkerülésére három optimalizációt építettem be.
+
+Az első a nehéz gépi tanulási könyvtárak lusta (\emph{lazy}) betöltése. A \texttt{TensorFlow/Keras} és az \texttt{Ultralytics/PyTorch} csomagok nem töltődnek be az alkalmazás indításakor: az \emph{LSTM}-modell csak az első tényleges becsléskor, a \emph{YOLOv8} detektor és a bajnoktudásbázis pedig kizárólag akkor inicializálódik, amikor a felhasználó elindít egy élő videóelemzést. Emellett a felület induláskor csak a $174$ alapportrét tölti a memóriába. Ezekkel a lépésekkel az alkalmazás indulási ideje $32{,}1$ másodpercről $5{,}5$ másodpercre csökkent.
+
+A második a kétlépcsős gyorsítótárazás. A nagy memóriájú modell- és detektorpéldányokat (\texttt{cached\_model\_suite}, \texttt{cached\_cv\_pipeline}) a \texttt{@st.cache\_resource} dekorátor tartja egyetlen közös példányban a memóriában, míg az előre megtisztított mérkőzéstáblákat (\texttt{cached\_dataset}), a tárgyárakat (\texttt{cached\_item\_costs}) és a korpuszszintű hibajegyzéket (\texttt{cached\_error\_audit}) a \texttt{@st.cache\_data} dekorátor tárolja el, így a mérkőzések és időpontok közötti váltás azonnali marad.
+
+A harmadik optimalizáció a feltöltött videók feldolgozását érinti. Hosszabb felvételeknél zavaró lenne, ha a felület percekig csak egy álló töltésjelzőt mutatna, egy naiv megvalósítás pedig kétszer futtatná le a \emph{YOLOv8} hálózatot minden képkockán (egyszer a koordináták kinyeréséhez, egyszer a dobozok felrajzolásához). Ehelyett a \texttt{stream\_video\_yolo\_analysis} függvény Python-generátorként (\texttt{yield}) működik: másodpercenként pontosan egyszer futtatja a \emph{YOLOv8} előrejelzést, a kapott határolókereteket egyszerre használja fel a szerepkör-követéshez és a vizuális visszajelzéshez, majd minden feldolgozott játékmásodperc után élőben frissíti a böngészőben a képet és az esélygörbét.
 
 \section{Funkcionális modulok és vizuális megjelenítési megoldások}
 \label{sec:app_modulok}
-% 1) Match Explorer és folytonos Summoner's Rift taktikai radar (Live / Last-Seen / Dead állapotok), 2) Mérkőzésazonosító alapú elemző (Riot Match ID Analyzer), 3) Élő videófeltöltés (YOLOv8 + OCR + animált GIF export és opcionális API-fúzió), 4) Benchmarks & Error Audit.
+
+A webes felület négy egymást kiegészítő fülre tagolódik, amelyek ugyanarra a háttérmotorra épülve fedik le az előre feldolgozott mérkőzések elemzését, a szerveroldali lekérdezéseket, a nyers videófeldolgozást és a korpuszszintű modellértékelést.
+
+\subsection{Mérkőzésböngésző és állapotfüggő pályatérképi pozíciónézet}
+\label{subsec:app_match_explorer}
+
+Az első nézet (\emph{Match Explorer}) a megtisztított mérkőzéstanulmányok másodperces böngészésére szolgál: a felhasználó szabadon válthat az \emph{LCK}-korpusz ($81$ mérkőzés), a klasszikus \emph{HUD}-os tesztkészlet ($10$ mérkőzés), valamint a videós és szerveroldali telemetriát egyesítő \texttt{Classic\_2026\_Fused\_CV\_API.csv} állomány között, továbbá külön szűrővel listázhatja a fordításos vagy modellhibát tartalmazó mérkőzéseket ($12$ kiemelt mérkőzés). A felső összefoglaló kártyák tudatosan szétválasztják az utolsó $30$ másodperc átlagából számolt végső döntést (\texttt{OK} vagy \texttt{ERR} jelzéssel mindhárom modellre) és a teljes mérkőzésre vett másodperces pontosságot. Erre azért van szükség, mert egy fordításos mérkőzésen -- például a \texttt{GEN--HLE} párharc negyedik mérkőzésén -- az \emph{LSTM}-modell teljes mérkőzéses pontossága a korai hátrány miatt alacsony marad ($32{,}9\%$ a hibrid, illetve $41{,}4\%$ a tisztán \emph{LCK}-modellcsomaggal), miközben a végjátékban helyesen azonosítja a győztest; a két mutató együttes megjelenítése így azonnal elkülöníti a valós játékbeli fordításokat a tényleges modellhibáktól.
+
+A középső panelen egy interaktív \emph{Plotly} idősor ábrázolja a kiválasztott modellek győzelmi esélygörbéit, amely igény szerint kiegészíthető a két csapat aranykülönbségét (\texttt{totalGold\_diff}) mutató alsó segédgrafikonnal. Az időcsúszka mozgatásakor egy függőleges jelölővonal mutatja az aktuális játékmásodpercet, miközben mellette szinkronban frissül a \emph{Summoner's Rift} pályatérképi pozíciónézete és a tíz bajnok állapota (alapportré, szint, életerő-százalék). Azoknál a mérkőzéseknél, amelyek helyi közvetítési videója elérhető a munkakönyvtárban, a felület az időcsúszkához szinkronizálva a teljes képernyős detekciós nézetet és a kinagyított kistérképet is kirajzolja (\texttt{render\_match\_explorer\_frame}), a teljes mérkőzésfolyamat pedig animált \texttt{.gif} fájlként is letölthető (\texttt{build\_match\_replay\_gif}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.99\textwidth]{figures/app_live_and_map_view.png}
+    \caption{A mérkőzésböngésző és az élő videóelemző fül két szinkronizált vizuális nézete: (a) a teljes képernyős közvetítési képkocka \emph{HUD}- és \emph{YOLOv8}-jelölésekkel, illetve (b) az állapotfüggő pályatérképi pozíciónézet az aktív (\emph{Live}), átmenetileg kitakart (\emph{Est}) és halott (\emph{Dead}) bajnokok megkülönböztetésével.}
+    \label{fig:app_live_and_map_view}
+\end{figure}
+
+A pályatérképi megjelenítés egyik legfontosabb gyakorlati problémája, hogy még az életben lévő ($\text{HP} > 5\%$) bajnokoknál is hiányzik a nyers kistérképi koordináta a játékos-másodpercek $17{,}1\%$-ában az \emph{LCK}-, illetve $20{,}8\%$-ában a klasszikus adathalmazban, mivel csapatharcok során az ikonok egymásra csúsznak, vagy jelzések és a háború köde takarja ki őket. A nyers koordináták közvetlen kirajzolása esetén ezek a karakterek másodpercekre eltűnnének a térképről. Ennek kiküszöbölésére az \texttt{enrich\_player\_coords\_for\_display} eljárás négy vizuális állapotot különböztet meg (lásd a~\ref{fig:app_live_and_map_view}.~ábra (b) részét): teli kör jelöli az adott másodpercben ténylegesen detektált (\emph{Live}) bajnokot, üres gyűrű és \texttt{\textasciitilde} utótag mutatja az életben lévő, de a kistérképen átmenetileg kitakart játékost az utolsó ismert pozícióján (\emph{Last Seen} / \emph{Est}), kereszt és \texttt{*} utótag jelzi a halott ($\text{HP} \le 5\%$) karaktert (\emph{Dead}), rombusz (\texttt{B-CEN}, \texttt{R-CEN}) pedig a két ötfős csapat súlypontját.
+
+\subsection{Mérkőzésazonosító-alapú elemző (\emph{Riot Match ID Analyzer})}
+\label{subsec:app_riot_analyzer}
+
+A második fül lehetővé teszi bármely nyilvános \emph{League of Legends} mérkőzés utólagos kiértékelését videófelvétel nélkül, pusztán a hivatalos mérkőzésazonosító (például \texttt{EUN1\_}, \texttt{EUW1\_}, \texttt{KR\_} vagy \texttt{NA1\_} előtagú azonosító) megadásával. A \texttt{riot\_pipeline.py} modul az előtag alapján automatikusan kiválasztja a megfelelő regionális \emph{Riot}-kiszolgálót (\texttt{europe}, \texttt{asia}, \texttt{americas} vagy \texttt{sea}), majd memóriába tölti a \texttt{Match-v5} metaadatokat és a \texttt{Timeline} eseménynaplót.
+
+Mivel a szerveroldali idővonal csupán $60$ másodpercenként rögzíti a folytonos gazdasági és térbeli állapotjelzőket, a \texttt{riot\_dfs\_to\_ml\_1hz} függvény kétlépcsős időbeli illesztést végez a modellek által várt $1\text{ Hz}$-es felbontás előállításához. A percenkénti arany-, tapasztalati-, farm- és pozícióértékeket lineárisan interpolálja a másodperces időrácsra, a diszkrét eseményeket -- a gyilkosságokat, a torony- és szörnyelhozatalokat, valamint a tárgyvásárlási, -eladási és -visszavonási műveleteket (\texttt{ITEM\_PURCHASED}, \texttt{ITEM\_SOLD}, \texttt{ITEM\_DESTROYED}, \texttt{ITEM\_UNDO}) -- viszont pontos másodperces időbélyegükre helyezi el. Eközben a program az \texttt{item\_data.json} adatai alapján folyamatosan követi a játékosok aktuális felszerelését, és ebből számítja ki a viselt tárgyérték, valamint a kész főtárgyak csapatszintű különbségét. A felépített másodperces táblázaton azonnal lefut a kiválasztott modellcsomag, az eredmény pedig az interaktív grafikonok mellett \texttt{.csv} adathalmazként és animált \texttt{.gif} összefoglalóként is menthető.
+
+\subsection{Élő videófeltöltés, teljes képernyős detekció és opcionális API-fúzió}
+\label{subsec:app_live_video}
+
+A harmadik fül (\emph{Live Video Upload}) a teljes képfeldolgozó és előrejelző csővezetéket közvetlenül közvetítési felvételeken szemlélteti. A felhasználó saját videófájlt tölthet fel vagy választhat a beépített mintaklipek közül, miközben paraméterezheti a \emph{YOLOv8} súlyfájlt, a \emph{HUD}-módot (\texttt{auto}, \texttt{lck}, \texttt{classic}), a detektálási konfidenciaküszöböt ($0{,}15\text{--}0{,}70$ tartományban, alapértelmezetten $0{,}35$-ös értékkel), a mintavételezési lépésközt és a feldolgozandó időtartamot.
+
+Feldolgozás közben -- majd az elemzés lefutása után egy külön időcsúszkával is -- a felület egyszerre jeleníti meg a teljes $1920 \times 1080$ képpontos közvetítési képkockát $960 \times 540$-es felbontásra átméretezve, a pályatérképi pozíciónézetet és a kinagyított kistérképet (lásd a~\ref{fig:app_live_and_map_view}.~ábrát). A teljes képernyős nézetre az \texttt{\_annotate\_live\_frames} eljárás rárajzolja a felső eredményjelzőből kiolvasott óra-, arany-, gyilkosság- és toronyadatokat, mind a tíz oldalsó bajnokkártyát az aktuális szinttel és életerő-százalékkal, az alsó eredménytábla láthatósági keretét (\texttt{VISIBLE} vagy \texttt{HIDDEN} állapottal és az azonosított tárgyak darabszámával), valamint a főképernyőn felismert életerősávokat. A videó alatt másodpercenként bővül az élő győzelmi esélygörbe és a tízjátékosos állapottáblázat, az elemzés végén pedig egy négyrészes, videót, kistérképet, pozíciónézetet és esélygörbét egyesítő \texttt{.gif} animáció generálható (\texttt{build\_yolo\_replay\_gif}).
+
+Amennyiben a felhasználó a feltöltött felvételhez tartozó \emph{Riot Match ID}-t is megadja, a \texttt{fuse\_cv\_with\_riot\_api} eljárás másodperces időrácsra illeszti a videóból kinyert telemetriát és a hivatalos szervernaplót (a helyi \texttt{Data/Classic\_API/} gyorsítótárból vagy élő lekérdezésből), majd kiszámítja az átlagos abszolút hibát és a korrelációt. Rövid videórészleteknél -- ahol háromnál kevesebb egész perces szerverállapot esik a vizsgált szakaszra -- a kiértékelés automatikusan átvált a percenkénti összehasonlításról (\texttt{60s Ticks}) a másodpercre interpolált referencia-idősorra (\texttt{1s Interp}).
+
+\subsection{Modell-összehasonlítás és mérkőzésenkénti hibajegyzék}
+\label{subsec:app_benchmarks}
+
+A negyedik fül (\emph{Benchmarks \& Error Audit}) rendszerszintű áttekintést nyújt a modellcsomagok teljesítményéről. Mivel az osztályozási mutatók és a hibamértékek ellentétes irányban értelmezendők, a felület két egymás melletti csoportosított \emph{Plotly} oszlopdiagramra bontja őket: a bal oldali grafikon a magasabb értéknél kedvezőbb mutatókat (pontosság, \emph{F1-pontszám}, \emph{ROC-AUC}), a jobb oldali pedig az alacsonyabb értéknél kedvezőbb veszteség- és kalibrációs mutatókat (\emph{Log Loss}, \emph{Brier-pontszám}, \emph{ECE}) hasonlítja össze, kiegészítve a $10$ klasszikus mérkőzésen mért képfeldolgozási pontossági táblázattal.
+
+A diagramok alatt egy automatikus mérkőzésenkénti hibajegyzék (\texttt{cached\_error\_audit}) fut végig az aktív adathalmaz összes mérkőzésén, és kigyűjti azokat az eseteket, amelyeknél bármelyik modell téves végső döntést hozott az utolsó $30$ másodpercben, vagy amelyeknél a teljes mérkőzésre számolt \emph{LSTM}-pontosság $60\%$ alatt maradt. A táblázat minden sorban feltünteti a tényleges győztest, a mérkőzés hosszát, a modellek végső valószínűségi becsléseit és a másodperces pontosságokat, így a kiugró vagy fordításos esetek egyetlen pillantással kiszűrhetők, majd a mérkőzésböngésző fülön részletesen visszakövethetők.
 
 \section{Üzembe helyezés és a működés esettanulmányos igazolása}
 \label{sec:app_uzembehelyezes}
-% A demonstrációs rendszer üzembe helyezése, végponttól végpontig terjedő működési tesztek valós mérkőzésazonosítókon, közvetítési klipeken és fordításos mérkőzéseken.
+
+\subsection{Helyi üzembe helyezés és futtatókörnyezet}
+\label{subsec:app_telepites}
+
+A demonstrációs rendszer önálló, felhőszolgáltatástól független asztali környezetben helyezhető üzembe. A reprodukálható telepítéshez a projekt gyökérkönyvtárában egy elszigetelt Python virtuális környezet (\texttt{.venv}) szolgál, amelybe a \texttt{requirements.txt} állomány telepíti a képfeldolgozó (\texttt{opencv-python}, \texttt{pytesseract}, \texttt{ultralytics}), az adatelemző (\texttt{numpy}, \texttt{pandas}, \texttt{scipy}), a gépi tanulási (\texttt{scikit-learn}, \texttt{xgboost}, \texttt{tensorflow}) és a megjelenítő (\texttt{streamlit}, \texttt{plotly}, \texttt{Pillow}) csomagokat. Külső függőségként mindössze két elemre van szükség: az élő videós karakterfelismeréshez a helyileg telepített \emph{Tesseract OCR} motorra, a szerveroldali lekérdezésekhez pedig egy érvényes \emph{Riot API} kulcsra, amelyet az alkalmazás a gyökérkönyvtárban elhelyezett \texttt{.env} fájlból (\texttt{RIOT\_API\_KEY}) automatikusan betölt, de a webes felületen futás közben is megadható.
+
+A különböző gépeken való futtathatóság érdekében a \emph{YOLOv8} detektor nem tartalmaz rögzített grafikus eszközazonosítót: az \texttt{Ultralytics} motor induláskor automatikusan ellenőrzi a \emph{CUDA}-képes grafikus vezérlő meglétét, és dedikált \emph{GPU} hiányában módosítás nélkül visszaáll processzoros (\emph{CPU}) végrehajtásra. A kiszolgáló a \texttt{streamlit run app.py} paranccsal indítható el, és a helyi böngészőben a \texttt{http://localhost:8501} címen nyílik meg.
+
+\subsection{Esettanulmány fordításos profi mérkőzésen}
+\label{subsec:app_esettanulmany_lck}
+
+A rendszer gyakorlati működését elsőként a \texttt{LCK2026\_01\_GEN\_vs\_HLE\_G4} azonosítójú, $27{,}9$ perces profi mérkőzés szemlélteti a \texttt{hybrid2026} modellcsomaggal (lásd a~\ref{fig:app_screenshot_explorer}.~ábrát). A mérkőzés első felében a piros oldali \emph{Hanwha Life Esports} több korai gyilkosságot szerzett, majd a középjátékban a kék oldali \emph{Gen.G} fordítani tudott, és végül $58{,}4\text{k}$ -- $47{,}9\text{k}$ aranyarány mellett megnyerte a játékot.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/app_screenshot_explorer.png}
+    \caption{A futó webalkalmazás \emph{Match Explorer} nézete a \texttt{LCK2026\_01\_GEN\_vs\_HLE\_G4} fordításos mérkőzés $t = 20\text{:}24$-es pillanatában: felül az összefoglaló mutatók, középen a győzelmi esélygörbe és a pályatérképi pozíciónézet, alul pedig a másodpercre szinkronizált közvetítési képkocka a \emph{HUD}- és \emph{YOLOv8}-detektálásokkal.}
+    \label{fig:app_screenshot_explorer}
+\end{figure}
+
+A~\ref{fig:app_screenshot_explorer}.~ábrán rögzített $t = 20\text{:}24$-es pillanat közvetlenül a középjátékbeli fordulópont után mutatja a vizuális nézetek pontos összhangját. Mind a közvetítési óra, mind a felső állapotsor $20\text{:}24$-et mutat, a kék csapat ekkorra $39{,}0\text{k}$ -- $35{,}0\text{k}$ aranyelőnyre és $8\text{--}4$-es gyilkosságarányra tett szert ($4\text{--}4$ ledöntött torony és nyitott alsó tárgytábla mellett, $35$ felismert tárggyal). A főképernyőn -- összhangban a kinagyított kistérkép bal felső sarkában látható kameranégyzettel (\texttt{CAM}) -- a kék felső ösvényes bajnok (\emph{Gwen}) tolja előre az ösvényt felismert életerősávval (\texttt{STATUS\_2\_SCREEN\_FALLBACK}), miközben a piros felső ösvényes a belső torony felé húzódik vissza. Ugyanez az elhelyezkedés köszön vissza a pályatérképi pozíciónézeten is: a két felső ösvényes karakter a pálya bal felső részén látható, a kék csapat többi tagja (\texttt{MID}, \texttt{JGL}, \texttt{SUP}) a középső ösvény és az alsó folyó térségét ellenőrzi, míg a $0\%$-os életerejű piros lövész (\texttt{ADC}) a bázison piros kereszttel, az éppen takart piros dzsungeles és támogató (\texttt{JGL\textasciitilde}, \texttt{SUP\textasciitilde}) pedig üres karikával szerepel.
+
+Az idősoros grafikonon jól követhető a mérkőzés íve: a $18$.~perc előtt a tisztán dinamikus különbségekből dolgozó \emph{LSTM} és logisztikus regresszió több szakaszon is $50\%$ alatti kék esélyt becsült, míg a bajnokfelállást is figyelembe vevő \emph{XGBoost} enyhe kék fölényt tartott fenn. A sárga függőleges jelölővonal által mutatott $20\text{:}24$-es állásnál, a sikeres csapatharcok és a $+4{,}0\text{k}$-s aranyelőny kialakulása után már mindhárom görbe határozottan $50\%$ fölött halad: bár a korai szakasz miatt a teljes mérkőzéses \emph{LSTM}-pontosság $32{,}9\%$, az utolsó $30$ másodpercben mindhárom modell helyes végső döntést hoz (\texttt{OK / OK / OK}, $91{,}1\%$-os végső \emph{LSTM}-valószínűséggel).
+
+\subsection{Végponttól végpontig terjedő ellenőrzés klasszikus mérkőzéseken és hibajegyzéken}
+\label{subsec:app_esettanulmany_audit}
+
+Az alkalmazás második működési próbája a klasszikus nézői felületű (\emph{Spectator}) mérkőzésekre, a szerveroldali lekérdezésekre és a korpuszszintű hibajegyzékre terjedt ki. A \emph{Riot Match ID Analyzer} fülön az európai (\texttt{EUN1\_*}) mérkőzésazonosítók lekérdezése előállította a $1\text{ Hz}$-es interpolált jellemzőtáblát, az élő videóelemző fülön pedig ugyanezek az azonosítók a \texttt{Classic\_clips/} és \texttt{CVAT\_Clips/} mintavideókkal összekapcsolva közvetlenül igazolták a képfeldolgozás és a hivatalos szervernapló egyezését.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/app_screenshot_benchmarks.png}
+    \caption{A webalkalmazás \emph{Benchmarks \& Error Audit} füle: felül a félretett \emph{LCK}-teszthalmaz összehasonlító táblázata és csoportosított oszlopdiagramjai, alul pedig a $10$ klasszikus mérkőzésen lefuttatott automatikus hibajegyzék.}
+    \label{fig:app_screenshot_benchmarks}
+\end{figure}
+
+A~\ref{fig:app_screenshot_benchmarks}.~ábra a negyedik fül (\emph{Benchmarks \& Error Audit}) valós futási eredményét mutatja a $10$ klasszikus mérkőzésből álló \texttt{Classic\_2026\_Cleaned\_ML.csv} adathalmazon, a \texttt{hybrid2026} modellcsomaggal. Az automatikus ellenőrzés tanúsága szerint mind a $10$ mérkőzésen hibátlan lett a modellek utolsó $30$ másodperces végső döntése (\texttt{Any Final-30s Error = False}). A $60\%$ alatti teljes mérkőzéses pontosságra szűrő hibajegyzék egyetlen esetet emelt ki: az \texttt{EUN1\_4028279572} azonosítójú mérkőzést, amelyen a kék csapat korai vezetése miatt a teljes mérkőzéses \emph{LSTM}-pontosság $35{,}8\%$ maradt, mielőtt a piros csapat fordított, és $9\,000$ arany előnnyel megnyerte a játékot (amit a végjátékban mindhárom modell helyesen, $0{,}2\%$, $9{,}5\%$, illetve $8{,}6\%$-os kék győzelmi valószínűséggel követett le). A mérkőzésazonosítót átmásolva a \emph{Match Explorer} nézetbe a fordulópont másodpercre pontosan visszakereshető.

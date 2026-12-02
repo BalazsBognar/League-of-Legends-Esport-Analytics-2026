@@ -13,6 +13,9 @@ from plotly.subplots import make_subplots
 from app_modules.cv_pipeline import (
     create_pipeline_instance,
     get_available_yolo_weights,
+    load_yolo_detector_only,
+    render_match_explorer_frame,
+    resolve_local_stream_for_match,
     stream_video_yolo_analysis,
 )
 from app_modules.gif_visualizer import (
@@ -82,6 +85,11 @@ def cached_model_suite(suite_name: str):
 @st.cache_resource
 def cached_cv_pipeline(weights_path: str):
     return create_pipeline_instance(model_path=weights_path)
+
+
+@st.cache_resource
+def cached_yolo_detector(weights_path: str):
+    return load_yolo_detector_only(model_path=weights_path)
 
 
 @st.cache_data
@@ -360,7 +368,7 @@ with tab_explorer:
 
     end_row = df_m.iloc[-1]
     y_true_m = int(end_row.get("target_win_t100", 1))
-    winner_txt = "🔵 Blue Team (T100)" if y_true_m == 1 else "🔴 Red Team (T200)"
+    winner_txt = "🔵 Blue" if y_true_m == 1 else "🔴 Red"
 
     # Per-match accuracy & final-30s correctness check
     tail_m = probs_m.tail(30).mean()
@@ -379,7 +387,12 @@ with tab_explorer:
     )
     k5.metric("Full-Match LSTM Acc", f"{lstm_full_acc:.1f}%", delta=f"End LSTM {tail_m['LSTM_prob']*100:.1f}%")
 
-    idx_slider = st.slider("Scrub Match Timeline (frame index / second)", 0, len(df_m_disp) - 1, min(len(df_m_disp) - 1, len(df_m_disp) // 2))
+    idx_slider = st.slider(
+        "Scrub Match Timeline (frame index / second)",
+        0,
+        len(df_m_disp) - 1,
+        min(len(df_m_disp) - 1, int(len(df_m_disp) * 0.734)),
+    )
     curr_row = df_m_disp.iloc[idx_slider]
     curr_sec = float(curr_row["game_sec"])
 
@@ -397,13 +410,50 @@ with tab_explorer:
             width="stretch",
         )
     with col_map:
-        st.markdown(f"**Summoner's Rift Snapshot (`t = {int(curr_sec//60):02d}:{int(curr_sec%60):02d}`)**")
+        st.markdown(f"**Summoner's Rift Position View (`t = {int(curr_sec//60):02d}:{int(curr_sec%60):02d}`)**")
         rift_bg = _load_rift_map(size=420)
         radar_img = _draw_tactical_radar(rift_bg, curr_row, size=420)
         st.image(
             radar_img,
             caption="Solid Circle = Live YOLO Pos | Ring (~) = Alive, Occluded (Last-Seen Pos) | Cross (*) = Dead | Diamonds = Team Centroids",
         )
+
+    local_stream_path = resolve_local_stream_for_match(sel_mid)
+    if local_stream_path is not None:
+        v_hdr1, v_hdr2 = st.columns([3, 1])
+        with v_hdr1:
+            show_bcast_view = st.checkbox(
+                f"📺 Show Synchronized Broadcast Detection View (`{os.path.basename(local_stream_path)}` — HUD + YOLOv8)",
+                value=True,
+                key="exp_show_bcast",
+            )
+        with v_hdr2:
+            exp_conf = st.slider("Frame YOLO Conf", 0.15, 0.70, 0.35, 0.05, key="exp_yolo_conf")
+        if show_bcast_view:
+            w_avail = get_available_yolo_weights()
+            yolo_det = cached_yolo_detector(w_avail[0]) if w_avail else None
+            max_vsec_ds = float(df_m["video_sec"].max()) if "video_sec" in df_m.columns else float(df_m["game_sec"].max())
+            rendered_pair = render_match_explorer_frame(
+                video_path=local_stream_path,
+                row=curr_row,
+                max_dataset_video_sec=max_vsec_ds,
+                yolo_model=yolo_det,
+                hud_mode="lck" if ds_choice.startswith("LCK") else "classic",
+                conf_thresh=float(exp_conf),
+            )
+            if rendered_pair is not None:
+                bcast_full_rgb, bcast_map_rgb = rendered_pair
+                bf_col, bm_col = st.columns([1.85, 1.0])
+                with bf_col:
+                    st.image(
+                        bcast_full_rgb,
+                        caption="Full Screen Detection View: Top HUD OCR + 10 Side-HUD Lv/HP% + Scoreboard ROI + Screen HP YOLO Boxes",
+                    )
+                with bm_col:
+                    st.image(
+                        bcast_map_rgb,
+                        caption="Zoomed Minimap YOLOv8 Detections, Camera Viewport & Role Labels",
+                    )
 
     render_roster_cards(curr_row)
 
@@ -618,12 +668,14 @@ with tab_yolo:
     if run_yolo_btn and video_path is not None:
         progress_bar = st.progress(0.0, text="Initializing YOLOv8 & CompleteBroadcastPipeline...")
         live_status_ph = st.empty()
-        live_vcol, live_mcol = st.columns([2, 1])
+        live_vcol, live_mcol = st.columns([1.75, 1.0])
         live_frame_ph = live_vcol.empty()
         live_screen_ph = live_vcol.empty()
+        live_radar_ph = live_mcol.empty()
         live_map_ph = live_mcol.empty()
         live_boxes_ph = live_mcol.empty()
         live_chart_ph = st.empty()
+        live_rift_bg = _load_rift_map(size=360)
 
         raw_rows = []
         vis_frames = []
@@ -666,6 +718,10 @@ with tab_yolo:
                     caption="Full Screen Detection View: Top HUD OCR + 10 Side-HUD Lv/HP% + Lower Scoreboard ROI + Screen HP YOLO Boxes",
                 )
                 live_screen_ph.dataframe(_state_to_live_screen_table(item["state"]), hide_index=True, height=235)
+                live_radar_ph.image(
+                    _draw_tactical_radar(live_rift_bg, pd.Series(r), size=360),
+                    caption="Summoner's Rift Position View (Live / Last-Seen / Dead)",
+                )
                 live_map_ph.image(item["map_rgb"], caption="Live YOLO Minimap Detections, Camera Viewport & Role Re-ID")
 
                 if item["raw_boxes"]:
@@ -735,6 +791,8 @@ with tab_yolo:
                 st.session_state["yolo_video_result"] = {
                     "df_raw": df_raw_final,
                     "df_clean": df_clean_final,
+                    "vis_frames": vis_frames,
+                    "vis_maps": vis_maps,
                     "fused_df": fused_df,
                     "audit_df": audit_df,
                     "fusion_note": fusion_note,
@@ -758,12 +816,35 @@ with tab_yolo:
     if "yolo_video_result" in st.session_state:
         yr = st.session_state["yolo_video_result"]
         st.divider()
-        st.markdown("### Final Extracted Result & Animated Detection GIF")
+        st.markdown("### Interactive Frame & Position View Inspector")
+        df_y_disp = enrich_player_coords_for_display(yr["df_clean"])
         probs_y = predict_match_win_probs(yr["df_clean"], suite_bundle)
 
+        if yr.get("vis_frames"):
+            n_vf = min(len(yr["vis_frames"]), len(df_y_disp))
+            y_idx = st.slider(
+                "Scrub Analyzed Video Frames",
+                0,
+                max(0, n_vf - 1),
+                max(0, n_vf // 2),
+                key="yolo_res_scrub",
+            )
+            vf_col, vm_col = st.columns([1.75, 1.0])
+            with vf_col:
+                st.image(
+                    yr["vis_frames"][y_idx],
+                    caption="Full Screen Detection View (HUD + YOLOv8)",
+                )
+            with vm_col:
+                st.image(
+                    _draw_tactical_radar(_load_rift_map(size=420), df_y_disp.iloc[y_idx], size=420),
+                    caption="Summoner's Rift Position View (Live / Est / Dead & Team Centroids)",
+                )
+
+        st.markdown("### Final Extracted Result & Animated Detection GIF")
         g_col, c_col = st.columns([1.2, 1])
         with g_col:
-            st.image(yr["gif_bytes"], caption="Animated YOLO Detection + Tactical Radar + Win Probability GIF")
+            st.image(yr["gif_bytes"], caption="Animated YOLO Detection + Position View + Win Probability GIF")
             st.download_button(
                 "⬇️ Download Annotated YOLO GIF",
                 data=yr["gif_bytes"],
@@ -851,10 +932,10 @@ with tab_bench:
                 barmode="group",
                 height=400,
                 showlegend=True,
-                title="Binary Classification & ROC-AUC (Higher is Better)",
                 yaxis=dict(title="Score", range=[0, 1.14]),
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-                margin=dict(l=20, r=20, t=68, b=20),
+                legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+                title=dict(text="Binary Classification & ROC-AUC (Higher is Better)", y=0.97),
+                margin=dict(l=20, r=20, t=92, b=20),
             )
             st.plotly_chart(fig_cls, width="stretch")
 

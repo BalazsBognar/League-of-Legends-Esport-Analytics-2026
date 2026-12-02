@@ -278,27 +278,37 @@ def riot_dfs_to_ml_1hz(
     df_1s["api_barons_t100"] = cum_count((ev_type == "ELITE_MONSTER_KILL") & (m_type == "BARON_NASHOR") & is_b)
     df_1s["api_barons_t200"] = cum_count((ev_type == "ELITE_MONSTER_KILL") & (m_type == "BARON_NASHOR") & is_r)
 
-    # Reconstruct net inventory gold & completed items from ITEM_PURCHASED / ITEM_SOLD / ITEM_UNDO
+    # Reconstruct net inventory gold & completed items from timeline item events
     inv_gold_b = np.zeros(len(secs), dtype=float)
     inv_gold_r = np.zeros(len(secs), dtype=float)
     comp_b = np.zeros(len(secs), dtype=float)
     comp_r = np.zeros(len(secs), dtype=float)
-    item_ev_mask = np.isin(ev_type, ["ITEM_PURCHASED", "ITEM_SOLD", "ITEM_DESTROYED"])
+    item_ev_mask = np.isin(ev_type, ["ITEM_PURCHASED", "ITEM_SOLD", "ITEM_DESTROYED", "ITEM_UNDO"])
+    after_id = pd.to_numeric(ev.get("afterId", pd.Series(np.nan, index=ev.index)), errors="coerce").fillna(0).astype(int).values
+    before_id = pd.to_numeric(ev.get("beforeId", pd.Series(np.nan, index=ev.index)), errors="coerce").fillna(0).astype(int).values
     for idx in np.where(item_ev_mask)[0]:
         s_idx = int(np.searchsorted(secs, ev_sec[idx], side="left"))
         if s_idx >= len(secs):
             continue
-        cost = float(item_costs.get(int(item_id[idx]), 0))
-        if cost <= 0:
-            continue
-        sign = 1.0 if ev_type[idx] == "ITEM_PURCHASED" else (-1.0 if ev_type[idx] == "ITEM_SOLD" else 0.0)
-        comp_sign = 1.0 if (ev_type[idx] == "ITEM_PURCHASED" and cost >= 2200) else (-1.0 if (ev_type[idx] == "ITEM_SOLD" and cost >= 2200) else 0.0)
+        et = ev_type[idx]
+        if et == "ITEM_UNDO":
+            delta_gold = float(item_costs.get(int(after_id[idx]), 0)) - float(item_costs.get(int(before_id[idx]), 0))
+            delta_comp = (1.0 if item_costs.get(int(after_id[idx]), 0) >= 2200 else 0.0) - (
+                1.0 if item_costs.get(int(before_id[idx]), 0) >= 2200 else 0.0
+            )
+        else:
+            cost = float(item_costs.get(int(item_id[idx]), 0))
+            if cost <= 0:
+                continue
+            sign = 1.0 if et == "ITEM_PURCHASED" else -1.0
+            delta_gold = sign * cost
+            delta_comp = sign if cost >= 2200 else 0.0
         if 1 <= part_id[idx] <= 5:
-            inv_gold_b[s_idx:] += sign * cost
-            comp_b[s_idx:] += comp_sign
+            inv_gold_b[s_idx:] += delta_gold
+            comp_b[s_idx:] += delta_comp
         elif 6 <= part_id[idx] <= 10:
-            inv_gold_r[s_idx:] += sign * cost
-            comp_r[s_idx:] += comp_sign
+            inv_gold_r[s_idx:] += delta_gold
+            comp_r[s_idx:] += delta_comp
 
     df_1s["blue_inv_gold"] = np.maximum(inv_gold_b, 0.0)
     df_1s["red_inv_gold"] = np.maximum(inv_gold_r, 0.0)

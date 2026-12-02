@@ -7,47 +7,34 @@
 
 \noindent $\Box$ \textbf{Nem használtam} semmilyen generatív MI segédeszközt.
 
-\noindent $\Box$ \textbf{Használtam} generatív MI segédeszközt. Az MI-vel generált tartalmakat ellenőriztem, a generált kimenetek valóságtartalmáról meggyőződtem, az alábbi táblázatban megfelelően jelöltem minden használatot.
+\smallskip
+\noindent $\boxtimes$ \textbf{Használtam} generatív MI segédeszközt. Az MI-vel generált tartalmakat ellenőriztem, a generált kimenetek valóságtartalmáról meggyőződtem, az alábbi táblázatban megfelelően jelöltem minden használatot.
 
-\small{\noindent
-	\begin{tabular}{|c|c|c|c|}\hline
-		\hspace{40mm} & \hspace{30mm} & \hspace{30mm} & \hspace{30mm} \\ 
-		\textbf{Felhasználási módok}	& \textbf{Generatív MI} 	& \textbf{Érintett részek} 	& \textbf{Használat becsült} \\
-		& \textbf{eszköz(ök) neve} & (fejezet, oldalszám, & \textbf{aránya} (felhasználási \\ 
-		& & hivatkozás) & módonként) \\
-		\hspace{40mm} & \hspace{30mm} & \hspace{30mm} & \hspace{30mm} \\ \hline \hline
-		Irodalomkutatás & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline \hline
-		Programkód generálása & & & \\ \hline
-		\textbf{Prompt lényegi része } & \multicolumn{3}{|l|}{} \\ \hline \hline
-		Új ötletek, megoldási & & & \\ 
-		javaslatok generálása & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline \hline
-		Vázlat létrehozása & & & \\
-		(szövegstruktúra, & & & \\ 
-		vázlatpontok) & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline \hline
-		Szövegblokkok létrehozása & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline \hline
-		Képek generálása & & & \\
-		illusztrációs célból & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline \hline
-		Adatvizualizáció, & & & \\
-		grafikonok generálása & & & \\
-		adatpontok alapján & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline \hline
-		Prezentáció készítése & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline \hline
-		Egyéb (nevezze meg) & & & \\ \hline
-		\textbf{Prompt lényegi része}  &\multicolumn{3}{|l|}{} \\ \hline
-		\multicolumn{3}{|l|}{\textbf{Összesített százalékos érték (a feladat érdemi részére nézve):}} & \\ \hline
-		\multicolumn{4}{|l|}{\textbf{Összesített érték rövid, szöveges indoklása:}} \\ 
-		\multicolumn{4}{|l|}{} \\ 
-		\multicolumn{4}{|l|}{} \\
-		\multicolumn{4}{|l|}{} \\
-		\multicolumn{4}{|l|}{} \\ \hline
-		
+\smallskip
+{\footnotesize\noindent
+\setlength{\tabcolsep}{4.2pt}%
+\renewcommand{\arraystretch}{1.10}%
+	\begin{tabular}{|>{\raggedright\arraybackslash}p{39mm}|>{\centering\arraybackslash}p{29mm}|>{\centering\arraybackslash}p{42mm}|>{\centering\arraybackslash}p{25mm}|}\hline
+		\textbf{Felhasználási módok} & \textbf{Generatív MI eszköz(ök) neve} & \textbf{Érintett részek} (fejezet, oldalszám, hivatkozás) & \textbf{Használat becsült aránya} (felhasználási módonként) \\ \hline \hline
+		Irodalomkutatás & ChatGPT, Google Gemini & 2.~fejezet (4--12.~old.), Irodalomjegyzék & $40\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{\emph{„Gyűjts releváns tudományos publikációkat e-sport győzelmi valószínűség becslés, kistérképi objektumkövetés és valószínűségi kalibráció témakörben.”}} \\ \hline \hline
+		Programkód generálása & Google Gemini & Kutatási notebookok (3--5.~fej.) és \texttt{app.py} modulok (6.~fej.) & $50\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{\emph{„Írj Python/OpenCV függvényt az LCK és Classic HUD sávjainak mérésére, a kauzális zajszűrésre a notebookokban, valamint a Streamlit webalkalmazás moduljaira.”}} \\ \hline \hline
+		Új ötletek, megoldási javaslatok generálása & Google Gemini & 4.3--4.4., 5.1., 5.4.~fejezet & $35\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{\emph{„Milyen módszerrel szűrhetők ki játékszabályok alapján az OCR kiugrásai, és hogyan kezelhető a kék oldali osztálytorzítás meccsszintű felosztásnál?”}} \\ \hline \hline
+		Vázlat létrehozása (szövegstruktúra, vázlatpontok) & Google Gemini & 1--7.~fejezet szerkezete & $45\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{\emph{„Állíts össze fejezet- és alfejezetszintű vázlatot a szakdolgozat célkitűzései és az elvégzett mérések logikai sorrendje alapján.”}} \\ \hline \hline
+		Szövegblokkok létrehozása & Google Gemini & Kivonat, 1--7.~fejezet (1--56.~old.) & $45\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{\emph{„A már elkészült fejezetek és a technikai napló alapján fogalmazd meg a következő alfejezetet pontos, természetes szakmai nyelvezettel.”}} \\ \hline \hline
+		Képek generálása illusztrációs célból & -- & -- & $0\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{Nem történt képgeneráló MI használata; minden ábra valós mérési adatokból és képernyőképekből készült.} \\ \hline \hline
+		Adatvizualizáció, grafikonok generálása adatpontok alapján & Google Gemini & 2.1., 4.1--4.4., 5.1--5.5., 6.1.~ábra & $60\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{\emph{„Készíts letisztult, kétpaneles Matplotlib szkriptet a mért validációs görbék, kalibrációs diagramok és rendszerarchitektúra kirajzolásához.”}} \\ \hline \hline
+		Prezentáció készítése & -- & -- & $0\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{A szakdolgozati dokumentum elkészítése során nem releváns.} \\ \hline \hline
+		Egyéb (LaTeX tördelés és hibakeresés) & Google Gemini & Teljes dokumentum (táblázatok, hivatkozások) & $55\%$ \\ \hline
+		\textbf{Prompt lényegi része} & \multicolumn{3}{p{\dimexpr 29mm+42mm+25mm+4\tabcolsep+2\arrayrulewidth\relax}|}{\emph{„Javítsd a LaTeX táblázatok szélességét és fordítási figyelmeztetéseit, valamint ellenőrizd a kifejezések konzisztenciáját.”}} \\ \hline
+		\multicolumn{3}{|l|}{\textbf{Összesített százalékos érték (a feladat érdemi részére nézve):}} & $\mathbf{35\%}$ \\ \hline
+		\multicolumn{4}{|p{\dimexpr 39mm+29mm+42mm+25mm+6\tabcolsep+3\arrayrulewidth\relax}|}{\textbf{Összesített érték rövid, szöveges indoklása:} A dolgozat gerincét adó mérnöki és kutatói munka -- a kutatási kérdések kitűzése, a $81$ profi és $10$ klasszikus mérkőzés összegyűjtése, a $9\,086$ határolókeret kézi annotálása, a modellarchitektúrák és kísérletek megtervezése, a mérések lefuttatása, valamint a kapott eredmények hivatalos jegyzőkönyvekkel és szerveroldali adatokkal történő kritikus ellenőrzése és értékelése -- önálló munka. Generatív MI-t segédeszközként vettem igénybe a kutatási notebookok és a webes felület kódolásának, a Matplotlib ábrázoló szkripteknek, valamint a szövegezésnek és a LaTeX tördelésnek a támogatására; minden kimenetet ellenőriztem és szükség szerint javítottam.} \\ \hline
 	\end{tabular}
-} % end of \small
-
-
+}

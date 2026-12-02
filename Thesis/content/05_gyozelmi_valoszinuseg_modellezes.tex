@@ -5,16 +5,325 @@
 
 \section{Jellemzőtervezés, szivárgásmentes felosztás és a kék oldali torzítás kezelése}
 \label{sec:jellemzok_es_kektorzitas}
-% A 37 vizuális telemetria-jellemző + 36 bajnokváltozó (73 dimenzió), meccsszintű StratifiedGroupKFold felosztás, a kék oldali a priori torzítás (60,41%) és a korai játékbeli szimmetria diagnosztikája, valamint a meccshossz- és osztály-kiegyensúlyozott mintasúlyozás.
+
+A 4.~fejezetben előállított és megtisztított LCK-adathalmaz (\texttt{LCK\_Summer\_2026\_Cleaned\_ML.csv}, $81$ mérkőzés, $142\,782$ élő játékmenet-másodperc) minden sora egyetlen másodperc teljes képernyőbeli állapotát írja le. Ahhoz azonban, hogy ezekből a megfigyelésekből a~(\ref{eq:win_prob}) összefüggés szerinti $\hat{p}_t = P(Y = 1 \mid s_t)$ győzelmi valószínűséget torzításmentesen lehessen megbecsülni, három alapvető modellezési kérdést kellett rendezni a \texttt{Win\_Probability\_LCK\_Summer\_2026.ipynb} notebookban: milyen szerkezetben kapják meg a modellek a jellemzőket, hogyan kerülhető el az idősoros adatszivárgás a tanító- és a teszthalmaz között, és miért torzítanak a súlyozatlan modellek erős kék oldali túlsúly felé.
+
+\subsection{A bemeneti jellemzővektor felépítése}
+\label{subsec:jellemzovektor}
+
+A tíz játékos különálló nyers oszlopai helyett a modellek bemenetét csapatszintű állapotváltozókra, relatív előnyökre és a választott bajnokokat jelző bináris változókra építettem fel. Egy adott másodperc teljes bemeneti vektora összesen $73$ jellemzőből áll, három jól elkülönülő statisztikai viselkedésű blokkba rendezve (lásd a~\ref{tab:jellemzoblokkok}.~táblázatot).
+
+\begin{table}[H]
+    \centering
+    \caption{A győzelmi valószínűséget becslő modellek $73$ elemű bemeneti jellemzővektorának felépítése.}
+    \label{tab:jellemzoblokkok}
+    \small
+    \setlength{\tabcolsep}{4.5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}lr>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Jellemzőblokk} & \textbf{Szám} & \textbf{Tartalom és főbb változók} & \textbf{Időbeli viselkedés} \\
+        \midrule
+        Relatív különbségek (\texttt{diff\_cols}) & $11$ & Kék mínusz piros előnyök: megszerzett arany, elköltött tárgyérték, kész főtárgyak, gyilkosság-, torony-, \texttt{CS}-, szint-, élőjátékos-, \texttt{HP\%}-, mana- és frontvonal-különbség & Másodpercenként változik ($1\text{ Hz}$) \\
+        Abszolút csapat- és térbeli állapot (\texttt{team\_cols}) & $26$ & Játékidő (\texttt{game\_sec}, \texttt{minute}), mindkét csapat gazdasági és harci összesítői, valamint a kistérképi csapatsúlypont, szóródás és főátló-vetület & Másodpercenként változik ($1\text{ Hz}$) \\
+        Bajnokválasztási jelzők (\texttt{champ\_cols}) & $36$ & Oldalhoz kötött \emph{one-hot} változók (\texttt{t100\_champ\_*}, \texttt{t200\_champ\_*}) a tanítóhalmazon legalább $6$ mérkőzésen szereplő bajnokokra & Egy mérkőzésen belül végig állandó \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Az első blokk ($11$ változó) a kék (\texttt{T100}) és a piros (\texttt{T200}) csapat közötti előjeles különbségeket tartalmazza. Ezek hordozzák a mérkőzések között legjobban általánosítható jelzést. Ahogy a~\ref{subsec:allapotvaltozok}.~szakaszban is szerepelt, a felső eredményjelzőn látható összes megszerzett arany különbsége (\texttt{totalGold\_diff}) mellett külön jellemzőként szerepel az alsó tárgytáblán ténylegesen elköltött tárgyérték különbsége (\texttt{inv\_gold\_diff}) és a befejezett főtárgyak különbsége (\texttt{completed\_items\_diff}) is. Ennek gyakorlati szerepét jól mutatja például a teszthalmaz \emph{T1--DK} párharcának 4.~mérkőzése a $15$.~percben ($t = 900\text{ s}$): bár a kék csapat ekkor $+1\,900$ megkeresett arannyal vezetett a felső sáv szerint, még nem tért vissza vásárolni a bázisra, így a ténylegesen viselt tárgyértékben és a kész főtárgyak számában ($\texttt{completed\_items\_diff} = -2$) a piros csapat állt erősebben a következő csapatharc előtt.
+
+A második blokk ($26$ változó) adja meg a különbségek értelmezéséhez szükséges abszolút környezetet: a játékórát, a két csapat különálló gazdasági és harci mutatóit, valamint a~(\ref{eq:spatial_spread}) és~(\ref{eq:map_projection}) összefüggésekkel bevezetett kistérképi mutatókat (csapatsúlypont, térbeli szóródás és főátlóra vett vetület). Az idő és az abszolút szintek ismerete azért szükséges a nemlineáris modelleknek, mert ugyanaz a $+2\,000$ arany előny a $8$.~percben komoly fölényt jelent, egy $40$ perces, teljes felszereltségű végjátékban viszont már alig számít.
+
+A harmadik blokk ($36$ bináris változó) a mérkőzés előtti bajnokválasztást (\emph{Draft}) írja le a faalapú modell számára. Mivel a \emph{Fearless Draft} szabályrendszer miatt $106$ különböző bajnok fordult elő a korpuszban, az egy-két alkalommal látott ritka hősök felvétele könnyen túlilleszkedést okozna; ezért kizárólag a tanítóhalmazban legalább hat mérkőzésen kiválasztott bajnokok kaptak külön \texttt{0/1} jelzőváltozót a kék és a piros oldalon. Míg az első $37$ telemetriai jellemző másodpercről másodpercre változik, addig ez a $36$ bajnokjelző egy adott mérkőzés mind az átlagosan $\approx 1\,770$ másodpercében teljesen változatlan marad, vagyis a felállásokra nézve a tényleges mintaszám nem a másodpercek, hanem a mérkőzések száma ($64$). A lineáris alapmodell és a kompakt szekvenciális hálózat a $37$ dinamikus jellemzőt (illetve annak különbségi részhalmazát), az \emph{XGBoost} pedig a teljes $73$ elemű vektort használja.
+
+\subsection{Adatszivárgás-mentes mérkőzésszintű felosztás}
+\label{subsec:szivargasmentes_felosztas}
+
+Másodperces sűrűségű mérkőzés-idősorokon a sorok véletlenszerű szétosztása tanító- és teszthalmazra súlyos adatszivárgást okozna: két egymást követő másodperc állapota szinte azonos ($\rho > 0{,}99$), és a bajnokfelállásuk is megegyezik, így a modell az ismeretlen mérkőzésekre való általánosítás helyett egyszerűen felismerné az adott meccset a szomszédos másodpercekből.
+
+Ennek elkerülésére a $81$ LCK-mérkőzést szigorúan mérkőzésazonosító (\texttt{match\_id}) szerint, a győztes oldal arányát megőrizve (\emph{stratified split}) bontottam ketté $80\% / 20\%$ arányban:
+a tanítóhalmazba $64$ mérkőzés ($113\,475$ másodperc; $38$ kék és $26$ piros győzelem), a félretett teszthalmazba pedig $17$ mérkőzés ($29\,307$ másodperc; $10$ kék és $7$ piros győzelem, $57{,}38\%$-os kék másodpercarány) került. Egyetlen mérkőzés sem szerepelhet mindkét halmazban.
+
+Ugyanezt a szigort tartottam meg a hiperparaméterek keresésénél is. A $17$ tesztmérkőzést sem a paraméterhangolás, sem a korai megállítás (\emph{early stopping}) során nem láthatták a modellek: minden belső kiértékelés a $64$ tanítómérkőzésen belül futó, ötszörös csoportos és rétegzett keresztvalidációval (\texttt{StratifiedGroupKFold}, $5$ hajtás, mérkőzésenkénti csoportosítással) történt. Mind a jellemzők sztenderdizálását végző \texttt{StandardScaler} ($\mu, \sigma$ paraméterek), mind a legalább hat mérkőzéses bajnokszűrő kizárólag a tanítóhalmazon illeszkedett.
+
+\subsection{A kék oldali torzítás okai és a kiegyensúlyozott mintasúlyozás}
+\label{subsec:kektorzitas}
+
+Amikor az első kísérletekben mintasúlyozás nélkül tanítottam be a modelleket a $113\,475$ tanítósorra, minden modell aránytalanul gyakran -- a tesztmásodpercek $67{,}8\text{--}88{,}5\%$-ában -- a kék csapat győzelmét ($\hat{p}_t \ge 0{,}50$) jelezte előre, még a piros győzelemmel záruló mérkőzéseken is. A jelenség mérése három egymást erősítő okot tárt fel:
+
+Először is, ahogy a~\ref{subsec:makro_es_oldalak}.~szakaszban láttuk, a profi LCK-szériákban az erősebb kiemelésű csapatok előszeretettel választják a kék oldalt az első bajnokválasztás joga miatt, így a tanítómeccsek $59{,}38\%$-át ($38/64$) a kék csapat nyerte. Ehhez hozzájött egy enyhe meccshossz-aszimmetria is: a kék győzelmek átlagosan hosszabbak voltak ($1\,778{,}4\text{ s}$ a piros győzelmek $1\,740{,}0\text{ s}$-os átlagával szemben), ami a másodpercszintű kék alaparányt $60{,}41\%$-ra ($\text{logit} = +0{,}4225$) tolta fel.
+
+Másodszor, minden mérkőzés első tíz perce ($t \le 600\text{ s}$, az összes tanítósor $30{,}3\%$-a, $34\,331$ másodperc) kiegyenlített ösvényfázissal telik: ebben az időszakban az aranykülönbség abszolút értékének mediánja mindössze $400$ arany, a torony- és főtárgykülönbség pedig nulla. Amikor a bemeneti különbségek nulla körül állnak, bármely súlyozatlan, keresztentrópiát (\emph{LogLoss}) minimalizáló modell a tanítóhalmaz átlagát, vagyis $\hat{p}_t \approx 0{,}604 > 0{,}50$ valószínűséget ad vissza. Emiatt a súlyozatlan logisztikus regresszió az első tíz perc másodperceinek $75{,}5\%$-át, a súlyozatlan \emph{XGBoost} pedig a $99{,}3\%$-át automatikusan kék győzelemnek sorolta be. A döntési határ eltolódása miatt a piros csapatnak mintegy $1\,400$ arany előnyt kellett felépítenie pusztán ahhoz, hogy a becsült győzelmi valószínűsége elérje az $50\%$-ot (lásd az~\ref{fig:blue_bias_correction}.a~ábrát).
+
+Harmadszor, az \emph{XGBoost} alapértelmezett kezdőbecslése (\texttt{base\_score} $= 0{,}604$) erős regularizáció mellett a középjáték valószínűségeit is a $0{,}60$-as érték köré sűrítette, így a súlyozatlan alapmodell $> 99\%$-os kék felidézés (\emph{Blue Recall}) mellett $30\%$ alatti piros felidézést (\emph{Red Recall}) ért el (\ref{fig:blue_bias_correction}.b~ábra).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/blue_bias_correction.png}
+    \caption{A kék oldali torzítás diagnosztikája és a kiegyensúlyozott mintasúlyozás hatása a félretett LCK-teszthalmazon: az $50\%$-os döntési küszöb helyreállása nulla aranykülönbségnél~(a), valamint a kék és piros felidézés (\emph{Recall}) kiegyenlítődése~(b).}
+    \label{fig:blue_bias_correction}
+\end{figure}
+
+A torzítás megszüntetésére meccshossz- és osztályarány-kiegyensúlyozott mintasúlyozást (\texttt{balanced\_match\_class\_weights}) vezettem be, az \emph{XGBoost} alapértelmezett kezdőértékét pedig semleges \texttt{base\_score} $= 0{,}50$-re állítottam. Legyen $T_{m(i)}$ az $i$-edik másodpercet adó mérkőzés élő hossza, $N_{\text{kék}}$ és $N_{\text{piros}}$ pedig a kék, illetve piros győzelemmel végződő tanítómérkőzések száma. Az $i$-edik tanítóminta súlya ekkor:
+\begin{equation}
+    w_i \propto \frac{1}{T_{m(i)}} \cdot
+    \begin{cases}
+        \dfrac{0{,}5}{N_{\text{kék}}}, & \text{ha } y_i = 1, \\[8pt]
+        \dfrac{0{,}5}{N_{\text{piros}}}, & \text{ha } y_i = 0,
+    \end{cases}
+    \label{eq:balanced_weights}
+\end{equation}
+egységnyi mintaátlagra ($\bar{w} = 1$) normálva. Az $1 / T_{m(i)}$ tényező biztosítja, hogy egy $45$ perces mérkőzés ne kapjon közel kétszer akkora szavazati súlyt a veszteségfüggvényben, mint egy $24$ perces meccs, az osztályonkénti $0{,}5$-ös arány pedig pontosan $50\%\text{--}50\%$-ra egyenlíti ki a két kimenetel összsúlyát.
+
+A súlyozás hatására kiegyenlített játékállásnál ($\texttt{totalGold\_diff} \approx 0$) mindkét modellcsalád becslése visszaállt $50\%$ közelébe (\ref{fig:blue_bias_correction}.a~ábra). A félretett teszthalmazon a logisztikus regresszió piros felidézése $48{,}5\%$-ról $67{,}2\%$-ra, \texttt{Macro-F1} mutatója $0{,}6426$-ról $0{,}6839$-re, összpontossága pedig $66{,}53\%$-ról $68{,}81\%$-ra javult; a hangolt \emph{XGBoost} modellnél pedig a piros felidézés $68{,}3\%$-ra emelkedett ($78{,}5\%$-os kék felidézés mellett), miközben a kék győzelemnek sorolt másodpercek aránya $88{,}5\%$-ról $58{,}5\%$-ra állt be, szorosan követve a teszthalmaz valódi $57{,}38\%$-os arányát.
 
 \section{Gépi tanulási modellek felépítése és többnagyságrendű hiperparaméter-hangolása}
 \label{sec:modellek_es_hangolas}
-% Regularizált logisztikus regresszió (7 nagyságrendű C-keresés), 73 jellemzős XGBoost (192 konfigurációs nagyságrendi GridSearch és a tanulási ráta – faszám skálatörvény), valamint a maszkolt kauzális LoLWinPredictorLSTM architektúra.
+
+A~\ref{sec:ml_elmelet}.~szakasz elméleti megfontolásaira építve négy modellt tanítottam be és hangoltam össze ugyanazon a $64$ mérkőzéses tanítóhalmazon: egy $L_2$-regularizált logisztikus regressziós alapmodellt, egy bajnokválasztási jelzőkkel kiegészített \emph{XGBoost} faegyüttest, valamint két kauzális \emph{LSTM} szekvenciális hálózatot. Minden hiperparaméter-keresés a~\ref{subsec:szivargasmentes_felosztas}.~szakaszban rögzített ötszörös csoportos keresztvalidáción (\texttt{StratifiedGroupKFold}), a~(\ref{eq:balanced_weights}) szerinti kiegyensúlyozott keresztentrópia (\texttt{CV LogLoss}) minimalizálásával zajlott, a $17$ félretett tesztmérkőzés érintése nélkül.
+
+\subsection{Regularizált logisztikus regresszió és nagyságrendi büntetőparaméter-keresés}
+\label{subsec:logreg_hangolas}
+
+Lineáris referencia-alapmodellként az $L_2$-büntetőtaggal ellátott bináris logisztikus regressziót illesztettem a $37$ dinamikus telemetriai jellemzőre (\texttt{diff\_cols} és \texttt{team\_cols}). A jellemzőket minden keresztvalidációs hajtáson belül külön \texttt{StandardScaler} skálázta az adott tanítóhajtás átlagára és szórására, hogy a validációs hajtás eloszlása se szivároghasson vissza.
+
+A regularizáció erősségét szabályozó inverz büntetőparamétert hét nagyságrendet átfogó rácson ($C \in \{10^{-5}, 10^{-4}, 10^{-3}, 10^{-2}, 10^{-1}, 1, 10\}$) vizsgáltam meg (lásd az~\ref{fig:model_tuning_curves}.a~ábrát). Az alapértelmezett $C = 1{,}0$ beállítás erősen autokorrelált mérkőzés-idősorokon félrevezető: bár a táblázatban $113\,475$ sor szerepel, ezek mindössze hajtásonként $\approx 51$ független mérkőzésből származnak, így gyenge büntetésnél ($C \ge 0{,}1$) a súlyok túlilleszkednek az egyes tanítómeccsek lefutására, és a keresztvalidációs veszteség $0{,}6204$-re romlik. A másik végleten, $C = 10^{-5}$-nél a túl erős zsugorítás már elnyomja a valódi gazdasági előnyök jelét (\texttt{CV LogLoss} $= 0{,}6235$). A hiba határozott minimumot ér el $C^* = 10^{-3}$ értéknél (\texttt{CV LogLoss} $= 0{,}5814$, \texttt{CV ROC-AUC} $= 0{,}7438$, \texttt{CV Macro-F1} $= 0{,}6733$), ezért ezt a beállítást rögzítettem mind az öthajtásos modellátlaghoz, mind a teljes tanítóhalmazon elmentett végső modellhez (\texttt{lck2026\_logistic\_regression.pkl}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/model_tuning_curves.png}
+    \caption{Többnagyságrendű hiperparaméter-hangolás az ötszörös csoportos keresztvalidáción: a logisztikus regresszió $C$ paraméterének optimuma~(a), valamint az \emph{XGBoost} tanulási ráta és faszám szerinti U-görbéi \texttt{max\_depth} $= 6$ mellett~(b).}
+    \label{fig:model_tuning_curves}
+\end{figure}
+
+\subsection{Gradiens-boosting döntési fák (XGBoost) és a tanulási ráta--faszám összefüggés}
+\label{subsec:xgb_hangolas}
+
+A jellemzők közötti nemlineáris kapcsolatok -- például a játékidő és az aranyelőny kölcsönhatása, vagy az egyes bajnokok korai és késői ereje -- megragadására az \emph{XGBoost} hisztogram-alapú (\texttt{tree\_method = "hist"}, \texttt{max\_bin} $= 64$) változatát tanítottam be a teljes, $73$ elemű bemeneti vektoron.
+
+A faépítésnél kiemelt figyelmet igényelt a~\ref{subsec:jellemzovektor}.~szakaszban említett sajátosság: mivel egy mérkőzés összes másodperce pontosan ugyanazt a $36$ bináris bajnokjelzőt hordozza, korlátozás nélkül a mélyebb fák néhány ritka bajnokpár alapján egyértelműen beazonosítanák az egyes tanítómérkőzéseket, és közel nulla tanítóhibára emlékeznének vissza. Ennek megakadályozására három szerkezeti korlátot rögzítettem: minden levélcsomópontban legalább \texttt{min\_child\_weight} $= 2\,500$ súlyozott mintát követeltem meg (ami nagyjából másfél teljes mérkőzésnyi megfigyelésnek felel meg, így egyetlen meccs sem kaphat saját levelet), fánként $50\%$-os véletlen jellemző-mintavételezést (\texttt{colsample\_bytree} $= 0{,}50$) és $75\%$-os sormintavételezést (\texttt{subsample} $= 0{,}75$) írtam elő a dinamikus telemetriai változók változatos kihasználására, valamint erős levélsúly-büntetést (\texttt{reg\_lambda} $= 50$, \texttt{reg\_alpha} $= 12$) alkalmaztam semleges \texttt{base\_score} $= 0{,}50$ kezdőérték mellett.
+
+A modell kapacitását meghatározó három paramétert $192$ kombinációból álló rácskereséssel (\emph{GridSearch}) hangoltam össze a tanulási ráta ($\eta \in [0{,}002;\, 0{,}3]$), a famélység ($d \in \{2, 4, 6, 8\}$) és a faszám ($n \in [5;\, 1\,000]$) mentén (\ref{fig:model_tuning_curves}.b~ábra és~\ref{tab:xgb_scaling}.~táblázat). A keresés megmutatta, hogy a validációs hibát a két paraméter szorzata, vagyis az $\eta \cdot n$ összesített lépéskeret szabja meg: $\eta \cdot n < 1$ alatt a modell alulilleszkedik, $\eta \cdot n > 5$ felett pedig elkezd rátanulni a tanítóhajtás egyedi mérkőzéseire. Az optimális faszám minden nagyságrenden fordítottan arányos maradt a tanulási rátával ($\eta \cdot n^* \in [2{,}0;\, 3{,}0]$), és a $192$ beállítás közül a legfinomabb lépésközű konfiguráció ($\eta = 0{,}002$, $d = 6$, $n = 1\,000$) adta a legalacsonyabb keresztvalidációs veszteséget (\texttt{CV LogLoss} $= 0{,}6076$).
+
+\begin{table}[H]
+    \centering
+    \caption{Az \emph{XGBoost} optimális faszáma és keresztvalidációs eredményei a tanulási ráta nagyságrendjei mentén ($192$ vizsgált konfigurációból).}
+    \label{tab:xgb_scaling}
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}rrrrrrr@{}}
+        \toprule
+        \textbf{$\eta$} & \textbf{Mélység ($d$)} & \textbf{Faszám ($n^*$)} & \textbf{$\eta \cdot n^*$} & \textbf{CV LogLoss} & \textbf{CV Brier} & \textbf{CV AUC} \\
+        \midrule
+        $\mathbf{0{,}002}$ & $\mathbf{6}$ & $\mathbf{1\,000}$ & $\mathbf{2{,}0}$ & $\mathbf{0{,}6076}$ & $\mathbf{0{,}2106}$ & $\mathbf{0{,}6974}$ \\
+        $0{,}005$ & $6$ & $500$ & $2{,}5$ & $0{,}6090$ & $0{,}2117$ & $0{,}6937$ \\
+        $0{,}010$ & $4$ & $250$ & $2{,}5$ & $0{,}6085$ & $0{,}2115$ & $0{,}6944$ \\
+        $0{,}030$ & $2$ & $100$ & $3{,}0$ & $0{,}6112$ & $0{,}2126$ & $0{,}6881$ \\
+        $0{,}100$ & $4$ & $25$ & $2{,}5$ & $0{,}6162$ & $0{,}2147$ & $0{,}6849$ \\
+        $0{,}300$ & $2$ & $10$ & $3{,}0$ & $0{,}6193$ & $0{,}2159$ & $0{,}6805$ \\
+        \bottomrule
+    \end{tabular*}
+\end{table}
+
+\subsection{Kauzális, maszkolt LSTM-modellek felépítése}
+\label{subsec:lstm_felepites}
+
+A logisztikus regresszió és az \emph{XGBoost} minden másodpercet önálló pillanatfelvételként kezel, így nem látja, milyen irányból érkezett a mérkőzés az adott állásba. Ennek pótlására rekurens \emph{LSTM}-hálózatokat képeztem ki, amelyek az aktuális $t$ időpillanatot megelőző percek lefutásából becsülik meg a győzelmi valószínűséget.
+
+Az idősoros ablakok összeállításánál két módszertani buktatót kellett elkerülni. Egyrészt a becslésnek szigorúan kauzálisnak kell maradnia: ha egy hálózat a teljes lezárt mérkőzést megkapja bemenetként, a végjátékbeli bázisostromból mesterségesen eléri a $100\%$-os pontosságot, valós idejű előrejelzésre viszont használhatatlan. Ezért minden mintát kizárólag múltbeli és jelenlegi állapotokból álló csúszóablakként (\texttt{build\_causal\_windows}) állítottam elő, $15$ másodperces lépésközzel (\texttt{STRIDE\_SEC} $= 15$). A ritkításra azért van szükség, mert másodperces lépésközzel egy húszlépéses ablak csupán az utolsó húsz másodpercet látná, míg $15$ másodperces mintavételezéssel több perces gazdasági és térbeli trendeket fog át ($7\,593$ tanító- és $1\,963$ tesztablak a két partíción, a~(\ref{eq:balanced_weights}) szerinti kiegyensúlyozott ablaksúlyokkal).
+
+Másrészt a mérkőzés első perceiben ($t < (W - 1) \cdot 15\text{ s}$) még nem áll rendelkezésre teljes ablaknyi múlt. Ha a hiányzó korai időlépéseket nullákkal töltenénk fel, azt a sztenderdizálás után a hálózat valós, átlagos középjátékbeli állapotnak tekintené, ami eltorzítaná a rejtett memóriavektort. A hiányzó bal oldali lépéseket ezért \texttt{-999,0} jelölőértékkel töltöttem fel, a \texttt{StandardScaler} transzformációt kizárólag a valódi időlépésekre futtattam le (\texttt{apply\_scaler\_masked}), a hálózatok elejére pedig egy \texttt{Masking(mask\_value = -999.0)} réteget építettem be, amely teljesen kihagyja a kitöltött lépéseket az \emph{LSTM}-kapuk állapotfrissítéséből. Ez a maszkolás önmagában közel négy százalékponttal javította az alapmodell pontosságát a nullás kitöltéshez képest.
+
+A kísérletek során két kauzális architektúrát hasonlítottam össze az ötszörös csoportos keresztvalidáció keretében:
+az első, általános felépítésű \texttt{LSTM (Sequential)} modell a teljes, $37$ elemű dinamikus jellemzővektort dolgozza fel $W = 12$ lépéses ($3$ perces, $(12, 37)$ alakú) ablakokon egy $64$ egységes \emph{LSTM}-réteggel (\texttt{dropout} $= 0{,}2$), kötegnormálással (\texttt{BatchNormalization}), egy $16$ neuronos \texttt{ReLU} rejtett réteggel (\texttt{dropout} $= 0{,}2$) és szigmoid kimenettel.
+
+Mivel azonban az abszolút csapatösszesítők (\texttt{totalGold}, \texttt{totalCS}, \texttt{totalLevel}) erősen együtt mozognak a játékidővel, és $37$ bemeneti csatorna mellett a $64$ egységes rekurens réteg paraméterszáma már hajlamos a túlilleszkedésre $64$ tanítómérkőzésen, elkészítettem egy karcsúsított második változatot is (\texttt{LSTM (Optimized)}, az alkalmazásban \texttt{LoLWinPredictorLSTM}). Ez a modell kizárólag $12$ kompakt jellemzőt kap bemenetként -- a $11$ relatív különbséget (\texttt{diff\_cols}) és az eltelt játékidőt (\texttt{game\_sec}) --, cserébe hosszabb, $W = 20$ lépéses ($5$ perces, $(20, 12)$ alakú) időablakot lát át. A rekurens réteg méretét $32$ egységre csökkentettem, és mind az \emph{LSTM}-, mind a $16$ neuronos sűrű réteget $L_2$-súlybüntetéssel ($10^{-3}$) és $0{,}2$-es \texttt{Dropout}-tal láttam el. Mindkét hálózatot \texttt{Adam} optimalizálóval ($10^{-3}$-as kezdeti tanulási rátával), \texttt{batch\_size} $= 64$ kötegmérettel, adaptív tanulásiráta-felezéssel (\texttt{ReduceLROnPlateau}) és a validációs veszteséget figyelő korai megállítással (\texttt{EarlyStopping}, \texttt{patience} $= 5$) tanítottam; a hajtások jellemzően $6\text{--}8$ tanítási ciklus (\emph{epoch}) alatt konvergáltak, miközben a karcsúsított modell több mint $70\%$-kal kevesebb paraméterrel is magasabb validációs \texttt{ROC-AUC} értéket ért el.
 
 \section{Bináris osztályozási teljesítmény és valószínűségi kalibráció értékelése}
 \label{sec:binaris_es_kalibracio}
-% Részletes kiértékelés a félretett teszthalmazon (Accuracy, Precision, Blue/Red Recall, F1, Macro F1, ROC-AUC, Brier-pontszám, LogLoss, ECE, megbízhatósági diagram és jellemző-fontosságok).
+
+A hangolt modellek általánosító képességét a~\ref{subsec:szivargasmentes_felosztas}.~szakaszban félretett, a tanítás és a paraméterkeresés során nem látott $17$ LCK-tesztmérkőzésen mértem le. A táblázatos modelleket a teljes $29\,307$ másodperces teszthalmazon ($57{,}38\%$-os tényleges kék arány), a kauzális \emph{LSTM}-hálózatokat pedig az ugyanebből a $17$ mérkőzésből $15$ másodperces lépésközzel képzett $1\,963$ csúszóablakon ($57{,}41\%$-os kék arány) értékeltem ki. Minden modellnél az öt keresztvalidációs hajtásmodell átlagolt valószínűségi becslését vizsgáltam $0{,}50$-es döntési küszöb mellett.
+
+\subsection{Osztályozási metrikák és osztályegyensúly a félretett teszthalmazon}
+\label{subsec:binaris_ertekeles}
+
+A négy modell teszthalmazon mért osztályozási mutatóit a~\ref{tab:lck_binaris}.~táblázat foglalja össze.
+
+\begin{table}[H]
+    \centering
+    \caption{A hangolt modellek bináris osztályozási teljesítménye a $17$ félretett LCK-tesztmérkőzésen ($0{,}50$-es döntési küszöb mellett; tényleges kék arány: $57{,}38\%$).}
+    \label{tab:lck_binaris}
+    \footnotesize
+    \setlength{\tabcolsep}{3.5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}X rrrrrrr @{}}
+        \toprule
+        \textbf{Modell} & \textbf{Acc.} & \textbf{Prec.} & \textbf{Kék Rec.} & \textbf{Piros Rec.} & \textbf{F1} & \textbf{Macro-F1} & \textbf{Becs.\ kék} \\
+        \midrule
+        Logisztikus regresszió ($C=10^{-3}$) & $68{,}81\%$ & $0{,}7419$ & $0{,}7000$ & $0{,}6721$ & $0{,}7203$ & $0{,}6839$ & $54{,}1\%$ \\
+        \emph{XGBoost} ($\eta=0{,}002, d=6, n=1\,000$) & $74{,}15\%$ & $\mathbf{0{,}7693}$ & $0{,}7848$ & $\mathbf{0{,}6832}$ & $0{,}7770$ & $\mathbf{0{,}7348}$ & $\mathbf{58{,}5\%}$ \\
+        \emph{LSTM (Sequential)} ($12 \times 37$) & $72{,}54\%$ & $0{,}7458$ & $0{,}7915$ & $0{,}6364$ & $0{,}7680$ & $0{,}7159$ & $60{,}9\%$ \\
+        \emph{LSTM (Optimized)} ($20 \times 12$) & $\mathbf{74{,}78\%}$ & $0{,}7435$ & $\mathbf{0{,}8563}$ & $0{,}6017$ & $\mathbf{0{,}7959}$ & $0{,}7330$ & $66{,}1\%$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+A nemlineáris és az idősoros modellek egyaránt számottevően felülmúlják a lineáris alapmodellt: a logisztikus regresszió $68{,}81\%$-os találati arányához képest az \emph{XGBoost} $+5{,}34$, az \emph{LSTM (Optimized)} pedig $+5{,}97$ százalékponttal pontosabb. A teljes mérkőzésre számolt $72\text{--}75\%$-os másodpercszintű pontosságot az első tíz perc húzza le, amely az összes másodperc közel harmadát adja, és ahol a kiegyenlített állás miatt a győztes még valóban nyitott; a közép- és végjátékban a találati arány lényegesen magasabb.
+
+A két legerősebb modell eltérő erősségeket mutat a két oldal egyensúlyában. A teljes pontosságban ($74{,}78\%$) és a kék oldali $F_1$-értékben ($0{,}7959$) az $5$ perces ablakkal dolgozó \emph{LSTM (Optimized)} végzett az élen, ugyanakkor a minták $66{,}1\%$-át sorolta kék győzelemnek, így a piros felidézése $60{,}17\%$ maradt. Az \emph{XGBoost} ezzel szemben kiegyensúlyozottabban döntött a két oldal között: ez adta a legmagasabb pontosságot (\texttt{Precision}: $0{,}7693$), a legjobb piros felidézést ($68{,}32\%$) és a legmagasabb \texttt{Macro-F1} értéket ($0{,}7348$), miközben a kék győzelemnek jósolt másodpercek aránya ($58{,}5\%$) szinte pontosan megegyezett a teszthalmaz valódi $57{,}38\%$-os arányával. A két \emph{LSTM}-változat összevetése emellett visszaigazolta a jellemzőszűkítést is: a $12$ különbségi változóra épülő, $5$ perces modell $+2{,}24$ százalékponttal múlta felül a $37$ jellemzős \emph{LSTM (Sequential)} változatot.
+
+\subsection{Valószínűségi kalibráció és másodpercszintű esélygörbék}
+\label{subsec:kalibracio_ertekeles}
+
+Mivel a webalkalmazás nem csupán végső győztest tippel, hanem folyamatos százalékos esélygörbét rajzol ki, a küszöbtől független rangsorolási képességet (\texttt{ROC-AUC}) és a becsült valószínűségek kalibrációját külön is összevetettem a~(\ref{eq:brier_logloss}) és~(\ref{eq:ece}) mutatók alapján (lásd a~\ref{tab:lck_kalibracio}.~táblázatot és az~\ref{fig:lck_calibration_and_timeline}.a~ábrát).
+
+\begin{table}[H]
+    \centering
+    \caption{A modellek rangsorolási képessége (\texttt{ROC-AUC}) és valószínűségi hibamutatói a félretett LCK-teszthalmazon.}
+    \label{tab:lck_kalibracio}
+    \small
+    \setlength{\tabcolsep}{6pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}X rrrr @{}}
+        \toprule
+        \textbf{Modell} & \textbf{ROC-AUC ($\uparrow$)} & \textbf{Brier ($\downarrow$)} & \textbf{LogLoss ($\downarrow$)} & \textbf{ECE ($\downarrow$)} \\
+        \midrule
+        Logisztikus regresszió ($C=10^{-3}$) & $0{,}7588$ & $0{,}2014$ & $0{,}5850$ & $\mathbf{0{,}0624}$ \\
+        \emph{XGBoost} ($\eta=0{,}002, d=6, n=1\,000$) & $0{,}8125$ & $0{,}1806$ & $0{,}5433$ & $0{,}0988$ \\
+        \emph{LSTM (Sequential)} ($12 \times 37$) & $0{,}8098$ & $0{,}1787$ & $\mathbf{0{,}5333}$ & $0{,}0625$ \\
+        \emph{LSTM (Optimized)} ($20 \times 12$) & $\mathbf{0{,}8300}$ & $\mathbf{0{,}1766}$ & $0{,}5338$ & $0{,}1002$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+A rangsorolási és kvadratikus hibamutatókban a szekvenciális hálózatok szerepeltek a legjobban: az \emph{LSTM (Optimized)} érte el a legmagasabb \texttt{ROC-AUC} értéket ($0{,}8300$) és a legalacsonyabb Brier-pontszámot ($0{,}1766$), míg az \emph{LSTM (Sequential)} adta a legkisebb \texttt{LogLoss}-értéket ($0{,}5333$).
+
+Az~\ref{fig:lck_calibration_and_timeline}.a~ábrán látható kalibrációs görbe egyszerűen azt ellenőrzi, mennyire hihetünk a kiírt százalékoknak: ha a teszthalmaz másodperceit tíz sávra osztjuk a becsült valószínűség szerint (például külön nézzük azokat a pillanatokat, ahol a modell $70\text{--}80\%$-ot ad), akkor abban a sávban a mérkőzések hány százalékát nyerte meg ténylegesen a kék csapat. Ideális esetben a pontok a $45^\circ$-os szaggatott átlóra esnek. A sávok átlagos eltérése (\texttt{ECE}) a logisztikus regressziónál ($0{,}0624$) és az \emph{LSTM (Sequential)} modellnél ($0{,}0625$) a legkisebb, vagyis átlagosan alig $6$ százalékpontot tévednek az adott sáv valós győzelmi arányához képest. Az \emph{XGBoost} görbéje az erős levélregularizáció miatt óvatosabb -- nagy előnynél is ritkábban megy $85\%$ fölé vagy $15\%$ alá --, ezért a szélső sávokban valamivel távolabb esik az átlótól ($\texttt{ECE} = 0{,}0988$), cserébe elkerüli a túlzó becsléseket egy hirtelen fordítás előtt.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.98\textwidth]{figures/lck_calibration_and_timeline.png}
+    \caption{A modellek valószínűségi kalibrációja a félretett teszthalmazon~(a), valamint a másodperces győzelmi valószínűségi görbék viselkedése egy fordulatos tesztmérkőzésen~(b).}
+    \label{fig:lck_calibration_and_timeline}
+\end{figure}
+
+\subsection{Jellemző-fontosság és a modellek egymást kiegészítő működése}
+\label{subsec:jellemzo_fontossag}
+
+A modellek döntéseinek értelmezéséhez megvizsgáltam a logisztikus regresszió sztenderdizált együtthatóit és az \emph{XGBoost} öt hajtáson átlagolt jellemző-fontossági (\emph{Gain}) sorrendjét (lásd a~\ref{tab:jellemzo_fontossag}.~táblázatot).
+
+\begin{table}[H]
+    \centering
+    \caption{Az \emph{XGBoost} modell tíz legfontosabb jellemzője az öt keresztvalidációs hajtás átlagolt információ-nyeresége (\emph{Gain}) alapján.}
+    \label{tab:jellemzo_fontossag}
+    \small
+    \setlength{\tabcolsep}{5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{} r l >{\raggedright\arraybackslash}X r @{}}
+        \toprule
+        \textbf{\#} & \textbf{Jellemző neve} & \textbf{Jellemzőblokk / szerep} & \textbf{Fontosság} \\
+        \midrule
+        1. & \texttt{totalGold\_diff} & Relatív különbség (összesített arany) & $0{,}1049$ \\
+        2. & \texttt{cum\_CHAMPION\_KILL\_diff} & Relatív különbség (gyilkosságok) & $0{,}0928$ \\
+        3. & \texttt{t100\_champ\_JarvanIV} & Bajnokjelző (kék oldal) & $0{,}0647$ \\
+        4. & \texttt{t200\_champ\_Caitlyn} & Bajnokjelző (piros oldal) & $0{,}0627$ \\
+        5. & \texttt{cs\_diff} & Relatív különbség (minionok száma) & $0{,}0543$ \\
+        6. & \texttt{cum\_CHAMPION\_KILL\_t100} & Abszolút harci állapot (kék gyilkosságok) & $0{,}0447$ \\
+        7. & \texttt{cum\_CHAMPION\_KILL\_t200} & Abszolút harci állapot (piros gyilkosságok) & $0{,}0349$ \\
+        8. & \texttt{level\_diff} & Relatív különbség (csapatszint) & $0{,}0289$ \\
+        9. & \texttt{map\_control\_diff} & Kistérképi térbeli jellemző (frontvonal-előny) & $0{,}0284$ \\
+        10. & \texttt{totalCS\_t100} & Abszolút gazdasági állapot (kék minionok) & $0{,}0265$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+A logisztikus regresszióban messze a legnagyobb pozitív súlyt a megszerzett aranykülönbség kapta (\texttt{totalGold\_diff}: $+0{,}9072$), amelyet a szintkülönbség ($+0{,}3024$), a gyilkosságkülönbség ($+0{,}2641$) és a kész főtárgyak különbsége ($+0{,}2306$) követ. A \texttt{cs\_diff} ($-0{,}3330$) és az \texttt{inv\_gold\_diff} ($-0{,}1651$) negatív előjele az együttmozgásból fakad: adott összesített aranykülönbség mellett a magasabb minion-arány azt jelzi, hogy a csapat kevesebb aranyat szerzett gyilkosságokból és ledöntött tornyokból, így a lineáris súly ezt finomítja vissza.
+
+Az \emph{XGBoost} rangsorában szintén az arany- ($0{,}1049$) és a gyilkosságkülönbség ($0{,}0928$) áll az első két helyen, a kilencedik helyre viszont bekerült a kistérképi pozíciókból számolt frontvonal-előny (\texttt{map\_control\_diff}: $0{,}0284$), tizenegyediknek pedig a kék csapat főátló-vetülete (\texttt{mapProjection\_t100}: $0{,}0255$). A \emph{YOLOv8}-alapú térbeli követés tehát valódi többletinformációt ad a puszta eredményjelző-számok mellé. A bajnokjelzők közül a 2026-os nyári LCK-mezőnyben a kék oldali \emph{Jarvan~IV} ($0{,}0647$) és \emph{Pantheon} ($0{,}0252$), illetve a piros oldali \emph{Caitlyn} ($0{,}0627$) és \emph{Vi} ($0{,}0248$) kapott nagyobb súlyt; ez az LCK-mérkőzéseken javítja a becslést, eltérő bajnokválasztású környezetben viszont sérülékennyé teszi a tisztán profi meccseken tanított fákat.
+
+A tesztmérkőzések másodperces esélygörbéi (\ref{fig:lck_calibration_and_timeline}.b~ábra) azt is megmutatják, hogyan egészíti ki egymást a táblázatos és a szekvenciális megközelítés: csapatharcoknál az \emph{XGBoost} azonnal reagál a hirtelen gyilkosság- és tárgyugrásokra, míg az \emph{LSTM (Optimized)} az $5$ perces ablak miatt simábban, a több perces lendületet követve mozog, ezért a webalkalmazásban a két modell átlaga ($\hat{p}_{\text{ens}} = \frac{1}{2}(\hat{p}_{\text{XGB}} + \hat{p}_{\text{LSTM}})$) is kiválasztható.
 
 \section{Tartomány-adaptáció (LCK + Classic hibrid tanítás) és fúziós vizsgálat}
 \label{sec:domain_adaptacio}
-% Zero-Shot átviteli vizsgálat a Classic mérkőzésekre, közös LCK + Classic hibrid modellillesztés, valamint a vizuális telemetria és a szerveroldali objektívák komplementaritásának ablációs elemzése.
+
+Míg a képfeldolgozó rendszert a kezdetektől mindkét nézői felületre felkészítettem, a fenti modellek kizárólag szervezett profi LCK-mérkőzéseken tanultak. Egy webalkalmazásba feltöltött felhasználói videó ezzel szemben rendszerint egyéni rangsorolt (\emph{Solo Queue} / \emph{Classic}) mérkőzésről származik, amely -- ahogy a~\ref{tab:korpuszok}.~táblázatban láttuk -- rövidebb ($27{,}7$ perc), több mint kétszer annyi gyilkossággal jár ($57{,}7$ kill/meccs), és a bajnokkészlete is csak részben fed át a profi metával. Ennek a tartományeltérésnek a hatását három lépésben vizsgáltam meg: először változtatás nélkül (\emph{Zero-Shot}) teszteltem az LCK-modelleket a $10$ klasszikus mérkőzésen, majd közös LCK + Classic hibrid tanítást építettem, végül lemértem a szerveroldali \emph{Riot Match-v5} események bevonásának nyereségét.
+
+\subsection{Közvetlen átvitel (Zero-Shot) a klasszikus visszajátszásokra}
+\label{subsec:zeroshot_classic}
+
+Az elmentett \texttt{lck2026\_*} modelleket újratanítás nélkül futtattam le a teljes \texttt{Classic\_2026\_Cleaned\_ML.csv} állományon ($10$ európai mérkőzés, $14\,138$ élő másodperc). Ez az adathalmaz szigorú próbának bizonyult az osztályegyensúly szempontjából is, mivel a $10$ meccsből $7$-et a piros csapat nyert meg, így a kék győzelmek másodpercaránya mindössze $27{,}8\%$ volt (szemben az LCK $59{,}3\%$-os kék túlsúlyával). Az eredményeket az~\ref{tab:zeroshot_classic}.~táblázat mutatja.
+
+\begin{table}[H]
+    \centering
+    \caption{A tisztán LCK-n tanított, kiegyensúlyozott modellek közvetlen (\emph{Zero-Shot}) teljesítménye a $10$ klasszikus mérkőzésen ($14\,138$ másodperc; valós kék arány: $27{,}8\%$).}
+    \label{tab:zeroshot_classic}
+    \small
+    \setlength{\tabcolsep}{4.5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}X rrrrrr @{}}
+        \toprule
+        \textbf{Modell} & \textbf{Teljes Acc.} & \textbf{$>20\text{ p}$ Acc.} & \textbf{Piros Rec.} & \textbf{ROC-AUC} & \textbf{Brier ($\downarrow$)} & \textbf{Utolsó 30 s} \\
+        \midrule
+        Logisztikus regresszió & $\mathbf{79{,}04\%}$ & $\mathbf{90{,}06\%}$ & $\mathbf{86{,}69\%}$ & $0{,}8667$ & $\mathbf{0{,}1346}$ & $\mathbf{10 / 10}$ \\
+        \emph{XGBoost} & $71{,}26\%$ & $70{,}03\%$ & $61{,}45\%$ & $\mathbf{0{,}9133}$ & $0{,}1837$ & $9 / 10$ \\
+        \emph{LSTM (Optimized)} & $69{,}40\%$ & $71{,}38\%$ & $63{,}42\%$ & $0{,}8543$ & $0{,}2060$ & $\mathbf{10 / 10}$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+Közvetlen átvitelnél meglepő módon a legegyszerűbb, erősen regularizált logisztikus regresszió maradt a legstabilabb: a teljes mérkőzésidőn $79{,}04\%$-os, a 20.~perc után pedig $90{,}06\%$-os pontosságot, $0{,}1346$-os Brier-pontszámot és $10/10$ helyes végső mérkőzésdöntést ért el ($26{,}1\%$-os becsült kék aránnyal, szinte pontosan eltalálva a $27{,}8\%$-os valóságot). Ennek oka, hogy a lineáris modell döntését az általános gazdasági előnyök (\texttt{totalGold\_diff}, \texttt{level\_diff}, \texttt{completed\_items\_diff}) vezérlik, amelyek jelentése egyéni rangsorolt játékban sem változik meg.
+
+Ezzel szemben az \emph{XGBoost} érte el ugyan a legmagasabb rangsorolási erőt ($\texttt{ROC-AUC} = 0{,}9133$), az $50\%$-os küszöbnél mért pontossága mégis $71{,}26\%$-ra, az \emph{LSTM (Optimized)} modellé pedig $69{,}40\%$-ra mérséklődött. A nemlineáris modelleket a Solo Queue kétszeres gyilkosságszáma és az LCK-tól eltérő bajnokválasztások tolták el: egy profi meccsen $25$ gyilkosság már végjátékbeli lezárást jelent, míg egy kaotikus rangsorolt meccsen gyakran még teljesen nyitott az állás.
+
+\subsection{Közös LCK + Classic hibrid tanítás}
+\label{subsec:hibrid_tanitas}
+
+Az összetettebb modellek hétköznapi visszajátszásokon mért pontosságának javítására közös (hibrid) tanítást alakítottam ki. A $10$ klasszikus mérkőzést mérkőzésszinten, rétegzetten $7$ tanító- és $3$ félretett tesztmérkőzésre (\texttt{EUN1\_4027830488}, \texttt{EUN1\_4028069164}, \texttt{EUN1\_4028279572}) osztottam, majd egyesítettem a meglévő LCK-felosztással: a közös tanítóhalmazba így $64$ LCK és $7$ Classic mérkőzés, a szigorúan félretett teszthalmazba pedig $17$ LCK és $3$ Classic mérkőzés került. Mivel kilencszer annyi profi meccs állt rendelkezésre, a klasszikus tanítómérkőzések háromszoros ($3\times$) tartománysúlyt kaptak a~(\ref{eq:balanced_weights}) szerinti meccshossz- és $50\%\text{--}50\%$-os osztálykiegyensúlyozás mellett. A belső ötszörös \texttt{StratifiedGroupKFold} validációval hangolt hibrid modelleket külön csomagként mentettem el (\texttt{hybrid2026\_*}: az \emph{XGBoost} korai megállítással $143$ fánál állt meg, az \emph{LSTM} pedig az LCK-súlyokból kiindulva, $5 \cdot 10^{-4}$-es tanulási rátával finomhangolódott). A két modellcsomag félretett tesztmérkőzéseken mért eredményeit az~\ref{tab:hybrid_eredmenyek}.~táblázat veti össze.
+
+\begin{table}[H]
+    \centering
+    \caption{A tisztán LCK-n tanított és a közös hibrid (\texttt{hybrid2026\_*}) modellek összehasonlítása a félretett $3$ Classic és $17$ LCK tesztmérkőzésen (\texttt{LCK $\to$ Hibrid} pontosság és hibrid Brier-pontszám).}
+    \label{tab:hybrid_eredmenyek}
+    \small
+    \setlength{\tabcolsep}{5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}X rrrr @{}}
+        \toprule
+        \textbf{Modell} & \textbf{Classic Acc.} & \textbf{Classic Brier} & \textbf{LCK Acc.} & \textbf{LCK Brier} \\
+        \midrule
+        Logisztikus regresszió & $73{,}70\% \to 73{,}42\%$ & $0{,}1519$ & $68{,}90\% \to 73{,}31\%$ & $0{,}1734$ \\
+        \emph{XGBoost} & $56{,}22\% \to \mathbf{69{,}26\%}$ & $0{,}1908$ & $72{,}28\% \to \mathbf{79{,}45\%}$ & $\mathbf{0{,}1631}$ \\
+        \emph{LSTM (Optimized)} & $57{,}44\% \to 59{,}96\%$ & $0{,}2233$ & $73{,}34\% \to 72{,}12\%$ & $0{,}1720$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+A közös tanítás jelentősen javította az \emph{XGBoost} alkalmazkodóképességét: a félretett klasszikus tesztmérkőzéseken $+13{,}04$ százalékponttal ugrott meg a találati aránya ($56{,}22\% \to 69{,}26\%$, \texttt{Macro-F1}: $0{,}6810$), és az \emph{LSTM} is $+2{,}52$ százalékpontot lépett előre. Nem várt hozadékként a hibrid tanítás a félretett $17$ profi LCK-mérkőzésen is tovább növelte a mentett \emph{XGBoost} modell pontosságát ($72{,}28\% \to 79{,}45\%$, piros felidézés: $71{,}2\%$, Brier: $0{,}1631$), illetve a logisztikus regresszióét ($68{,}90\% \to 73{,}31\%$). A nagy kilengésű rangsorolt mérkőzések bevonása természetes regularizációként fogta vissza az LCK-specifikus bajnokpárok túlsúlyát a döntési fákban, ezért a webalkalmazásban a hibrid modellcsomagot állítottam be alapértelmezettként.
+
+\subsection{A videós telemetria és a szerveroldali adatok összekapcsolása}
+\label{subsec:cv_api_ablacio}
+
+A~\ref{subsec:riot_api_audit}.~szakaszban összefűzött \texttt{Classic\_2026\_Fused\_CV\_API.csv} adathalmazon -- ahol mind a $10$ mérkőzésre egyszerre áll rendelkezésre a másodperces videós telemetria és a hivatalos \emph{Riot Match-v5} szervernapló -- egy mérkőzésenkénti kihagyásos (\emph{leave-one-match-out}, $10$ hajtásos) kísérlettel mértem le, mennyit ér önmagában a videóképből kinyert adat, mi hiányzik belőle, és mit ad a kettő összekapcsolása (lásd az~\ref{tab:cv_api_ablacio}.~táblázatot).
+
+\begin{table}[H]
+    \centering
+    \caption{A másodperces videós (CV + OCR) telemetria és a percenkénti \emph{Riot Match-v5 API} adatok fokozatos összekapcsolásának hatása a $10$ klasszikus mérkőzésen (mérkőzésenkénti kihagyásos logisztikus regresszió, $C = 0{,}01$).}
+    \label{tab:cv_api_ablacio}
+    \small
+    \setlength{\tabcolsep}{5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{} >{\raggedright\arraybackslash}X rrrr @{}}
+        \toprule
+        \textbf{Bemeneti jellemzőkészlet} & \textbf{Acc.} & \textbf{ROC-AUC ($\uparrow$)} & \textbf{Brier ($\downarrow$)} & \textbf{LogLoss ($\downarrow$)} \\
+        \midrule
+        Csak videós CV + OCR telemetria ($1\text{ Hz}$) & $79{,}00\%$ & $0{,}7690$ & $0{,}1762$ & $0{,}5968$ \\
+        Videós CV + szerveroldali pontosított szintek & $78{,}97\%$ & $0{,}7820$ & $0{,}1708$ & $0{,}5646$ \\
+        Videós CV + semleges szörnyek (Sárkány, Baron, Herald) & $83{,}01\%$ & $0{,}8952$ & $0{,}1169$ & $0{,}3486$ \\
+        Csak \emph{Riot Match-v5 API} ($60\text{ s}$ állapotok + események) & $83{,}04\%$ & $0{,}8831$ & $0{,}1222$ & $0{,}3651$ \\
+        \textbf{Teljes fúzió ($1\text{ s}$ videós CV + API objektívák és tornyok)} & $\mathbf{86{,}03\%}$ & $\mathbf{0{,}9301}$ & $\mathbf{0{,}0922}$ & $\mathbf{0{,}2742}$ \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+A táblázat számai világosan megmutatják, hol veszít információt a tisztán képi feldolgozás. A bajnokszintek OCR-pontatlanságának szerveroldali cseréje alig változtatott az eredményen ($\Delta\text{ROC-AUC} = +0{,}0130$), vagyis a megmaradt szintzaj gyakorlatilag ártalmatlan. A semleges szörnyek -- főként az elemi sárkányok és a \emph{Baron Nashor} -- bevonása viszont ugrásszerű javulást hozott ($\text{ROC-AUC}: 0{,}7690 \to 0{,}8952$, $\text{Brier}: 0{,}1762 \to 0{,}1169$), mert ezek tartós harci bónuszai nem olvashatók ki az arany- vagy gyilkosságszámlálóból. A teljes fúzió végül mind a tisztán videós, mind a tisztán szerveroldali becslést felülmúlta ($\text{Acc.} = 86{,}03\%$, $\text{ROC-AUC} = 0{,}9301$, $\text{Brier} = 0{,}0922$): a szervernapló hibátlanul rögzíti a szörny- és toronyeseményeket, de csak percenként ment pillanatképet, míg a számítógépes látás a két perchatár közötti csapatharcokat is másodperces sűrűséggel követi.

@@ -46,8 +46,10 @@
 \pagenumbering{gobble}
 \selectthesislanguage
 
-% Címlap
+% Hivatalos feladatkiírás és címlap
 %~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+\hypersetup{pageanchor=false}
+\includepdf[pages=-]{figures/feladatlap.pdf}
 \include{include/titlepage}
 
 % Tartalomjegyzék

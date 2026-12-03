@@ -79,12 +79,14 @@
 
 % Ábra- és táblázatjegyzék
 %~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-\listoffigures\addcontentsline{toc}{chapter}{\listfigurename}
-\listoftables\addcontentsline{toc}{chapter}{\listtablename}
+\cleardoublepage\phantomsection\addcontentsline{toc}{chapter}{\listfigurename}
+\listoffigures
+\cleardoublepage\phantomsection\addcontentsline{toc}{chapter}{\listtablename}
+\listoftables
 
 % Irodalomjegyzék
 %~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-\addcontentsline{toc}{chapter}{\bibname}
+\cleardoublepage\phantomsection\addcontentsline{toc}{chapter}{\bibname}
 \bibliography{bib/mybib}
 
 % Függelék (benne a kötelező BME VIK generatív MI nyilatkozattal)

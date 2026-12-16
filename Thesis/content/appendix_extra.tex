@@ -1,0 +1,94 @@
+%----------------------------------------------------------------------------
+% F.2 és F.3 függelékek: HUD-kiolvasási részletek és telepítési környezet
+%----------------------------------------------------------------------------
+
+\section{Állapotváltozók és a HUD-kiolvasás implementációs részletei}
+\label{app:parameterek}
+
+A~\ref{subsec:allapotvaltozok}.~szakaszban tárgyalt játékállapot-változók időbeli viselkedését és szabályalapú korlátait az~\ref{tab:state_vars}.~táblázat, a két feldolgozott nézői felület képpontszintű geometriai eltéréseit az~\ref{tab:hud_kulonbsegek}.~táblázat, a zónaspecifikus előfeldolgozási és karakterfelismerési paramétereket pedig az~\ref{tab:hud_kinyeres}.~táblázat foglalja össze.
+
+\begin{table}[H]
+    \centering
+    \caption{A mérkőzés főbb megfigyelhető állapotváltozóinak típusa és a játékszabályokból adódó korlátok.}
+    \label{tab:state_vars}
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}lll>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Állapotváltozó} & \textbf{Időbeli jelleg} & \textbf{Értéktartomány} & \textbf{Szabályalapú korlát és összefüggés} \\
+        \midrule
+        Játékidő & Nem csökkenő & $\ge 0\text{ s}$ & Egyenletesen növekszik az élő játékmenetben \\
+        Megszerzett csapatarany & Nem csökkenő & $\ge 2\,500\text{ g}$ & Kezdetben $5 \times 500\text{ g}$, monoton nő \\
+        Gyilkosságok száma & Nem csökkenő & Egész ($\ge 0$) & Harconként legfeljebb $+5$; megegyezik az ellenfél halálszámával \\
+        Ledöntött tornyok száma & Nem csökkenő & $0\text{--}11$ & Rövid idő alatt legfeljebb $+4$ (párhuzamos ostrom) \\
+        Minion-számláló (\texttt{CS}) & Nem csökkenő & Egész ($\ge 0$) & Játékosonként monoton nő \\
+        Tapasztalati szint & Nem csökkenő & $1\text{--}20$ & Nem csökkenhet (2026-os szezonban legfeljebb $20$) \\
+        \midrule
+        Elköltött tárgyérték & Ingadozó & $\ge 0\text{ g}$ & Vásárláskor nő, tárgyeladáskor mérséklődhet \\
+        Életben lévő játékosok & Ingadozó & $0\text{--}5$ & Kiiktatáskor csökken, újraéledéskor visszaáll \\
+        Életerő és erőforrás & Ingadozó & $0\text{--}100\,\%$ & Kiiktatott bajnoknál az életerő $0\,\%$ \\
+        Térképi pozíció $(X, Y)$ & Ingadozó & $[0;\, 14\,820]^2$ & Korlátos mozgási sebesség (kivéve teleportálás és hazatérés) \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{table}[H]
+    \centering
+    \caption{Az LCK televíziós közvetítési felület és a klasszikus nézői mód főbb geometriai eltérései ($1920 \times 1080$ képpontos felbontáson).}
+    \label{tab:hud_kulonbsegek}
+    \small
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Felületi elem} & \textbf{LCK Broadcast HUD} & \textbf{Classic Spectator HUD} \\
+        \midrule
+        Felső sáv felépítése & Széles sáv, középen LCK-szárny embléma & Keskeny sötét keret, színes számjegyek \\
+        Felső sáv eltolódása & Csapatnév hosszától függően eltolódik & Rögzített vízszintes pozíciók \\
+        Oldalsó kártyalépésköz & $\Delta y = 107\text{ px}$, $27 \times 27\text{ px}$ varázslatok & $\Delta y = 103\text{ px}$, $18 \times 18\text{ px}$ varázslatok \\
+        Életerősávok iránya & Mindkét oldalon balról jobbra ($115\text{ px}$) & Mindkét oldalon balról jobbra ($48\text{ px}$) \\
+        Alsó tárgyikonok mérete & $22 \times 22\text{ px}$ ($29\text{ px}$ oszloptávolság) & $24 \times 24\text{ px}$ ($25{,}6\text{ px}$ oszloptávolság) \\
+        Tárgysorok rendezése & Középről kifelé: $6$ alaprekesz, küldetésrekesz, őrszem & Középről kifelé: $6$ alaprekesz, őrszem, küldetésrekesz \\
+        Alsó tábla láthatósága & Szponzori betétek és grafikonok váltják & Folyamatosan nyitva tartható, reklámmentes \\
+        Lassított visszajátszás & Rendszeres adásbeli \texttt{REPLAY} bevágások & Nincs rendezői visszajátszás-bevágás \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{table}[H]
+    \centering
+    \caption{A rögzített HUD-zónákból kinyert jellemzők előfeldolgozási és felismerési beállításai a kétféle nézői felületen.}
+    \label{tab:hud_kinyeres}
+    \small
+    \setlength{\tabcolsep}{4.5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabularx}{\textwidth}{@{}ll>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Zóna} & \textbf{Célváltozó} & \textbf{Előfeldolgozás (LCK / Classic)} & \textbf{Felismerő eljárás és korlát} \\
+        \midrule
+        Felső sáv & Játékóra (\texttt{MM:SS}) & $3\times$ nagyítás; szürke $T=140$ inv.\ / $\max(B,G,R)$ + Otsu inv. & Tesseract \texttt{PSM 7}, lista: \texttt{0-9:}, időbeli ugrásszűrés \\
+        Felső sáv & Csapatarany (\texttt{K}) & $3\times$ nagyítás; szürke $T=140$ inv.\ / $\max(B,G,R)$ + Otsu inv. & Tesseract \texttt{PSM 7}, lista: \texttt{0-9.Kk}, tizedespont-javítás \\
+        Felső sáv & Gyilkosság, torony & $3\times$ nagyítás; szürke $T=140$ inv.\ / $\max(B,G,R)$ + Otsu inv. & Tesseract \texttt{PSM 8/10}, lista: \texttt{0-9}, \texttt{O}$\to$\texttt{0} csere \\
+        Oldalsáv & Bajnokszint ($1\text{--}20$) & Belső vágás, $5\times$ nagyítás + $20\text{ px}$ keret; $\min(B,G,R)$ fehér csatorna & Többlépcsős küszöb, \texttt{PSM 7/10} + hurokellenőrzés \\
+        Oldalsáv & Életerő- és manasáv & $4\text{--}6\text{ px}$ magas sávkivágás, HSV színtérbe alakítás & Színmaszk ($V_{\text{mana}}>95$), $\ge 50\%$ sorarány, $\le 2\text{ px}$ áthidalás \\
+        Oldalsáv & Idézői képességek & Fehér óramutató képrekonstrukció + Gauss-fénykiegyenlítés & Többskálás ($20\text{--}28\text{ px}$) \texttt{NCC} ($0{,}6$) + \texttt{HS} hisztogram ($0{,}3$) \\
+        Alsó tábla & Tárgyak, Quest, őrszem & Láthatósági szűrő; klasszikus $24\text{ px} \to 22 \times 22\text{ px}$ átméretezés & Üresrekesz-szűrés ($\sigma < 6$), $0{,}5\,\texttt{NCC}_{\text{gray}} + 0{,}5\,\texttt{HistCorr}_{\text{HS}}$ \\
+        Alsó tábla & Egyéni \texttt{K/D/A} és \texttt{CS} & LCK oszlopok $2{,}5\times$ ($T=160$) / Classic cellák $3\times$ ($\max$ + Otsu) & Tesseract \texttt{PSM 6/7}, lista: \texttt{0-9/} és \texttt{0-9} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+A statikus referencia-adatbázis (\ref{subsec:datadragon}.~szakasz) a Riot Data Dragon \texttt{16.22.1}-es kiadására épül: a \texttt{Champion tiles/} könyvtár mind a $174$ bajnok $120 \times 120$ képpontos alapportréját tartalmazza, az \texttt{Items/} mappa $960$ képfájljából az \texttt{item\_data.json} metaadatai ($863$ bejegyzés) alapján kizárólag a Summoner's Rift pályán (\texttt{maps["11"]}) megvásárolható $254$ bolti tárgy marad az általános keresési térben (a Stealth Ward \texttt{3340}, Farsight Alteration \texttt{3363} és Oracle Lens \texttt{3364} őrszemeket külön szótárba választva), míg a \texttt{Spells/} könyvtár $34$ ikonjából egy rögzített lista csak a kilenc szabványos idézői képességet és a Smite színváltozatait tölti be a négy mestersablon (\texttt{lck\_wings\_template.png}, \texttt{lck\_banner\_template.png}, \texttt{lck\_replay\_template.png}, \texttt{summoners\_rift\_clean\_map.png}) mellett.
+
+A két felület képpontszintű feldolgozásánál a legfontosabb implementációs eltérések a következők. Az LCK közvetítéseken a csapatrövidítések eltérő hossza (például \texttt{HLE} vagy \texttt{BNK FEARX}) vízszintesen eltolja a felső sáv számlálóit, ezért a \texttt{frame[0:150, 380:1540]} kivágáson belül a feldolgozó a középső LCK-szárny embléma középpontjához ($c_x \approx 572\text{ px}$) igazítja az ablakokat, míg a klasszikus nézői felületen rögzített koordinátákat és $\max(B, G, R)$ fényerőcsatornás kontrasztkiemelést alkalmaz Otsu-küszöböléssel. A $81$ mérkőzéses LCK-korpusz tömeges OCR-feldolgozásánál a \texttt{pytesseract} folyamatindítási költségét ($0{,}4\text{--}0{,}5\text{ s}$ hívásonként Windows alatt) a \texttt{run\_tesseract\_batch} eljárás küszöbölte ki: kilencven képkockás szakaszokba gyűjtötte az azonos szegmentálási módú bináris kivágásokat ideiglenes \texttt{.bmp} fájlokként, és egyetlen szöveges fájllistában adta át őket a \texttt{tesseract.exe} folyamatnak, amely lapdobás (\texttt{\textbackslash{}x0c}) karakterekkel elválasztva adta vissza az eredményeket, $25\text{--}30$-szoros gyorsulást biztosítva.
+
+Az oldalsó játékoskártyákon fényerőprofil-elemzés rögzíti az LCK $\Delta y = 107\text{ px}$ ($y_i = 140 + i \cdot 107$), illetve a klasszikus nézet $\Delta y = 103\text{ px}$ ($y_i = 119 + i \cdot 103$) lépésközű rácsát. A tapasztalati szintek ($1\text{--}20$) kiolvasásánál kiiktatott karakter esetén (hatnál kevesebb $\ge 160$ intenzitású képpont) a rendszer megtartja az utolsó ismert szintet, élő karakternél pedig ötszörösre nagyított, $20$ képpontos margóval ellátott maszkot olvas ki; klasszikus felületen a fehér csatorna ($\min(B, G, R)$) hozzákeverése és a zárt belső hurkok topológiai ellenőrzése akadályozza meg a \texttt{8}$\to$\texttt{3} tévesztést. Az állapotsávok mérésénél klasszikus felületen az effektív $46$ képpontos sávszélességre történik a normálás, LCK-n pedig a manasáv alatti kékes díszítőcsík ($H \in [114, 125]$, $V \in [55, 98]$) leválasztását a pontosított függőleges kivágás, a $V > 95$ fényerőküszöb és az oszloponkénti $\ge 50\%$-os soregyezés biztosítja, legfeljebb $2$ képpontos sötét osztásvonal-áthidalással.
+
+Az alsó tárgytábla láthatóságát LCK adásokon az \texttt{is\_scoreboard\_visible} eljárás három lépésben ellenőrzi: a felső \texttt{2026 LCK} fejléc sablonillesztésével ($\operatorname{NCC} > 0{,}60$), az elválasztóvonal kontrasztugrásával ($\Delta I > 12$), valamint a középső háttércsík alacsony átlagfényerejének ($\mu < 45$) és a belső portréoszlopok magas szórásának ($\sigma > 25$) együttes vizsgálatával. Nyitott táblánál az LCK grafikáján ($44\text{ px}$ sorköz, $29\text{ px}$ oszlopköz, $22 \times 22\text{ px}$ ikonok) a hetedik küldetésrekesz a hat alaprekesz és az őrszem között, klasszikus felületen ($24 \times 24\text{ px}$ ikonok, illesztés előtt $22 \times 22\text{ px}$-re átméretezve) az őrszemen kívül helyezkedik el; az üres rekeszeket a $\mu_{\text{gray}} < 15$ vagy $\sigma_{\text{gray}} < 6{,}0$ feltétel zárja ki, míg az erősen elsötétült őrszemeknél színcsatorna-arányos tartalékág ($R > B + 8$, $G > B + 5$) különíti el a Stealth Ward és az Oracle Lens ikonokat.
+
+
+\section{A demonstrációs webalkalmazás telepítési és futtatókörnyezete}
+\label{app:telepites}
+
+A~\ref{chap:alkalmazas}.~fejezetben bemutatott Streamlit demonstrációs rendszer önálló, felhőszolgáltatástól független asztali környezetben helyezhető üzembe. A reprodukálható telepítést a projekt gyökérkönyvtárában kialakított Python virtuális környezet (\texttt{.venv}) biztosítja, amelybe a \texttt{requirements.txt} állomány telepíti a képfeldolgozó (\texttt{opencv-python}, \texttt{pytesseract}, \texttt{ultralytics}), az adatelemző (\texttt{numpy}, \texttt{pandas}, \texttt{scipy}), a gépi tanulási (\texttt{scikit-learn}, \texttt{xgboost}, \texttt{tensorflow}) és a megjelenítő (\texttt{streamlit}, \texttt{plotly}, \texttt{Pillow}) csomagokat. Külső függőségként az élő videós karakterfelismeréshez a helyileg telepített Tesseract OCR motor, a szerveroldali lekérdezésekhez pedig egy érvényes Riot API kulcs szükséges, amelyet az alkalmazás a gyökérkönyvtárban elhelyezett \texttt{.env} fájlból (\texttt{RIOT\_API\_KEY}) automatikusan betölt, vagy futás közben az oldalsávon is fogad.
+
+A hardverfüggetlen futtathatóság érdekében a YOLOv8 detektor nem tartalmaz rögzített grafikus eszközazonosítót: az \texttt{Ultralytics} motor induláskor ellenőrzi a CUDA-képes grafikus vezérlő meglétét, és dedikált GPU hiányában módosítás nélkül visszaáll processzoros (CPU) végrehajtásra. Saját videófájl (\texttt{.mp4}, \texttt{.webm}, \texttt{.mkv}, \texttt{.avi}) feltöltésekor a felület a memóriába érkező adatfolyamot a Python \texttt{tempfile} moduljával az operációs rendszer ideiglenes könyvtárába írja ki az OpenCV \texttt{VideoCapture} dekódere számára, majd a feldolgozás végén (\texttt{finally} ágban) automatikusan törli az ideiglenes állományt, és csak a kinyert táblázatot, valamint az animációt tartja meg a munkamenet állapotában (\texttt{st.session\_state}). A modell- és detektorpéldányokat a \texttt{@st.cache\_resource}, az előre tisztított mérkőzéstáblákat és hibajegyzékeket pedig a \texttt{@st.cache\_data} dekorátor tartja memóriában. A pályatérképi megjelenítésnél az \texttt{enrich\_player\_coords\_for\_display} négy vizuális állapotot különít el a csapatharcok közbeni ikonátfedések kezelésére (az életben lévő bajnokok nyers kistérképi koordinátája a játékos-másodpercek $17{,}1\%$-ában hiányzik az LCK-, illetve $20{,}8\%$-ában a klasszikus korpuszban): teli kör jelöli a közvetlenül detektált (Live) bajnokot, üres gyűrű (\texttt{\textasciitilde}) az átmenetileg takart karakter utolsó ismert pozícióját (Est), kereszt (\texttt{*}) a közvetlenül kiiktatása előtt észlelt karaktert ($\text{HP} \le 5\%$, Dead), rombusz (\texttt{B-CEN}, \texttt{R-CEN}) pedig a csapatsúlypontokat. Élő videó és Riot Match ID együttes megadásakor a \texttt{fuse\_cv\_with\_riot\_api} háromnál kevesebb egész perces szerverállapotot tartalmazó rövid klipeknél automatikusan átvált a percenkénti összevetésről (\texttt{60s Ticks}) a másodpercre interpolált referencia-idősorra (\texttt{1s Interp}). Az alkalmazás a \texttt{streamlit run app.py} paranccsal indítható, és a helyi böngészőben a \texttt{http://localhost:8501} címen érhető el.
